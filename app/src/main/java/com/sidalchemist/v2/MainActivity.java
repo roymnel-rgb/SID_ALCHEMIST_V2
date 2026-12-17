@@ -1,0 +1,487 @@
+package com.sidalchemist.v2;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.content.res.ColorStateList;
+import android.database.Cursor;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.media.MediaPlayer;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.OpenableColumns;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.TextView;
+
+import com.sidalchemist.v2.core.Midi;
+import com.sidalchemist.v2.core.Mp3;
+import com.sidalchemist.v2.core.Orchestrator;
+import com.sidalchemist.v2.core.Patch;
+import com.sidalchemist.v2.core.Renderer;
+import com.sidalchemist.v2.core.Song;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public class MainActivity extends Activity {
+    private static final int OPEN = 1, SEARCH = 2, SAVE_MP3 = 3, SAVE_WAV = 4;
+    static final int BACKGROUND = Color.rgb(24, 20, 58), ACCENT = Color.rgb(134, 122, 222),
+            TEXT = Color.rgb(230, 228, 250);
+
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final Handler ui = new Handler(Looper.getMainLooper());
+
+    private Song song;
+    private String title = "";
+    private boolean stale = true;               // the rendered WAV does not match the settings
+    private volatile boolean cancelled;
+    private boolean busy;
+    private int chipModel = 8580;
+    private MediaPlayer player;
+
+    private EditText query;
+    private TextView status, songLabel;
+    private ProgressBar progress;
+    private LinearLayout parts;
+    private RadioGroup chips;
+    private Button create, play, saveMp3, saveWav, cancel, find, open;
+    private SeekBar seek;
+
+    @Override
+    protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        setContentView(build());
+        refresh();
+        if (saved == null) handle(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        handle(intent);
+    }
+
+    private void handle(Intent intent) {
+        if (intent != null && Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null) {
+            load(intent.getData());
+        }
+    }
+
+    // ---------------------------------------------------------------- layout
+    private View build() {
+        LinearLayout root = column();
+        root.setFitsSystemWindows(true);
+        root.setBackgroundColor(BACKGROUND);
+        int pad = dp(14);
+        root.setPadding(pad, pad, pad, pad);
+
+        TextView heading = text("SID ALCHEMIST V2", 22);
+        heading.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        root.addView(heading);
+        root.addView(text("MIDI to an 8-SID orchestra", 13));
+
+        query = new EditText(this);
+        query.setHint("Song and artist");
+        query.setTextColor(TEXT);
+        query.setHintTextColor(ACCENT);
+        query.setSingleLine(true);
+        query.setInputType(InputType.TYPE_CLASS_TEXT);
+        query.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        query.setOnEditorActionListener((v, action, event) -> {
+            search();
+            return true;
+        });
+        root.addView(query);
+        find = button("Find MIDI online", v -> search());
+        open = button("Open a file", v -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");                       // providers disagree about MIDI's MIME type
+            startActivityForResult(i, OPEN);
+        });
+        root.addView(row(find, open));
+
+        songLabel = text("", 16);
+        songLabel.setPadding(0, dp(10), 0, dp(4));
+        root.addView(songLabel);
+
+        parts = column();
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(parts);
+        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        chips = new RadioGroup(this);
+        chips.setOrientation(RadioGroup.HORIZONTAL);
+        for (int model : new int[]{8580, 6581}) {
+            RadioButton b = new RadioButton(this);
+            b.setText(model == 8580 ? "8580 (cleaner)" : "6581 (grittier)");
+            b.setTextColor(TEXT);
+            b.setButtonTintList(ColorStateList.valueOf(ACCENT));
+            b.setId(model);
+            chips.addView(b);
+        }
+        chips.check(chipModel);
+        chips.setOnCheckedChangeListener((g, id) -> {
+            chipModel = id;
+            changed();
+        });
+        root.addView(chips);
+
+        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setMax(1000);
+        root.addView(progress);
+        status = text("", 13);
+        root.addView(status);
+        seek = new SeekBar(this);
+        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar bar, int value, boolean fromUser) {
+                if (fromUser && player != null) player.seekTo(value);
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar bar) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar bar) {
+            }
+        });
+        root.addView(seek);
+
+        create = button("Orchestrate", v -> orchestrate());
+        cancel = button("Cancel", v -> cancelled = true);
+        play = button("Play", v -> togglePlay());
+        root.addView(row(create, play, cancel));
+        saveMp3 = button("Save MP3", v -> save(SAVE_MP3, "audio/mpeg", ".mp3"));
+        saveWav = button("Save WAV", v -> save(SAVE_WAV, "audio/wav", ".wav"));
+        root.addView(row(saveMp3, saveWav));
+        return root;
+    }
+
+    private void listParts() {
+        parts.removeAllViews();
+        if (song == null) {
+            parts.addView(text("Search for a song, or open a .mid file you already have.\n\n"
+                    + "Use files for your own listening: a free download does not make the song yours to share.", 14));
+            return;
+        }
+        for (Song.Part p : song.parts) {
+            CheckBox on = new CheckBox(this);
+            on.setText(String.format(Locale.US, "%s · %d notes", p.name, p.notes.size()));
+            on.setTextColor(TEXT);
+            on.setButtonTintList(ColorStateList.valueOf(ACCENT));
+            on.setChecked(!p.muted);
+            on.setOnCheckedChangeListener((b, checked) -> {
+                p.muted = !checked;
+                changed();
+            });
+            Button sound = button(p.patch.name, null);
+            sound.setClickable(!p.drums);
+            if (!p.drums) sound.setOnClickListener(v -> {
+                String[] names = new String[Patch.CHOICES.length];
+                for (int i = 0; i < names.length; i++) names[i] = Patch.CHOICES[i].name;
+                new AlertDialog.Builder(this).setTitle(p.name).setItems(names, (d, which) -> {
+                    p.patch = Patch.CHOICES[which];
+                    sound.setText(p.patch.name);
+                    changed();
+                }).show();
+            });
+            LinearLayout line = new LinearLayout(this);
+            line.setGravity(Gravity.CENTER_VERTICAL);
+            line.addView(on, new LinearLayout.LayoutParams(0, -2, 1));
+            line.addView(sound, new LinearLayout.LayoutParams(dp(150), -2));
+            parts.addView(line);
+        }
+    }
+
+    // ---------------------------------------------------------------- actions
+    private void search() {
+        String q = query.getText().toString().trim();
+        if (q.isEmpty()) {
+            status.setText("Type a song name first.");
+            return;
+        }
+        startActivityForResult(new Intent(this, SearchActivity.class).putExtra(SearchActivity.QUERY, q), SEARCH);
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (result != RESULT_OK || data == null) return;
+        if (request == OPEN) {
+            load(data.getData());
+        } else if (request == SEARCH) {
+            File f = new File(getCacheDir(), SearchActivity.DOWNLOAD);
+            String name = data.getStringExtra(SearchActivity.NAME);
+            background("Reading " + name, () -> {
+                try (InputStream in = new FileInputStream(f)) {
+                    loaded(Midi.parse(readAll(in)), name);
+                }
+            });
+        } else if (request == SAVE_MP3 || request == SAVE_WAV) {
+            Uri target = data.getData();
+            background("Saving…", () -> {
+                try (OutputStream out = getContentResolver().openOutputStream(target, "wt")) {
+                    if (out == null) throw new IOException("Could not open that location");
+                    if (request == SAVE_MP3) {
+                        Mp3.fromWav(wav(), out);
+                    } else {
+                        try (InputStream in = new FileInputStream(wav())) {
+                            copy(in, out);
+                        }
+                    }
+                }
+                ui.post(() -> status.setText("Saved."));
+            });
+        }
+    }
+
+    private void load(Uri uri) {
+        String name = displayName(uri);
+        background("Reading " + name, () -> {
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                if (in == null) throw new IOException("Could not open the file");
+                loaded(Midi.parse(readAll(in)), name);
+            }
+        });
+    }
+
+    private void loaded(Song result, String name) {
+        ui.post(() -> {
+            stopPlayer();
+            song = result;
+            title = name.replaceAll("(?i)\\.(mid|midi|kar|rmi|zip)$", "");
+            stale = true;
+            songLabel.setText(String.format(Locale.US, "%s  (%d:%02d, %d parts)", title,
+                    (int) song.duration / 60, (int) song.duration % 60, song.parts.size()));
+            listParts();
+            status.setText("Ready. Press Orchestrate.");
+            progress.setProgress(0);
+        });
+    }
+
+    private void orchestrate() {
+        stopPlayer();
+        Song s = song;
+        int model = chipModel;
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        stale = true;
+        background("Playing it through 8 SID chips…", () -> {
+            Orchestrator.Result arrangement = Orchestrator.arrange(s);
+            if (arrangement.placed == 0) throw new IOException("All parts are switched off");
+            boolean done = Renderer.render(arrangement, model, wav(), fraction -> {
+                ui.post(() -> progress.setProgress((int) (fraction * 1000)));
+                return !cancelled;
+            });
+            ui.post(() -> {
+                stale = !done;
+                status.setText(!done ? "Cancelled." : "Done. " + arrangement.placed + " notes on 24 voices"
+                        + (arrangement.dropped > 0 ? ", " + arrangement.dropped + " left out in the busiest passages" : "")
+                        + ".");
+            });
+        });
+    }
+
+    private void togglePlay() {
+        if (player != null && player.isPlaying()) {
+            player.pause();
+            play.setText("Play");
+            return;
+        }
+        try {
+            if (player == null) {
+                player = new MediaPlayer();
+                player.setDataSource(wav().getPath());
+                player.prepare();
+                player.setOnCompletionListener(p -> play.setText("Play"));
+                seek.setMax(player.getDuration());
+            }
+            player.start();
+            play.setText("Pause");
+            tick();
+        } catch (IOException | IllegalStateException e) {
+            stopPlayer();
+            status.setText("Could not play: " + e.getMessage());
+        }
+    }
+
+    private void tick() {
+        if (player == null || !player.isPlaying()) return;
+        seek.setProgress(player.getCurrentPosition());
+        ui.postDelayed(this::tick, 250);
+    }
+
+    private void stopPlayer() {
+        if (player != null) {
+            player.release();
+            player = null;
+        }
+        if (play != null) play.setText("Play");
+        if (seek != null) seek.setProgress(0);
+    }
+
+    private void save(int request, String mime, String extension) {
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType(mime);
+        i.putExtra(Intent.EXTRA_TITLE, title + " (8 SID)" + extension);
+        startActivityForResult(i, request);
+    }
+
+    private void changed() {
+        if (song == null || stale) return;
+        stale = true;
+        stopPlayer();
+        status.setText("Settings changed. Press Orchestrate again.");
+        refresh();
+    }
+
+    // ---------------------------------------------------------------- plumbing
+    private interface Job {
+        void run() throws Exception;
+    }
+
+    private void background(String message, Job job) {
+        if (busy) {
+            status.setText("Still working. Wait, or press Cancel.");
+            return;
+        }
+        busy = true;
+        cancelled = false;
+        status.setText(message);
+        refresh();
+        worker.execute(() -> {
+            String error = null;
+            try {
+                job.run();
+            } catch (OutOfMemoryError e) {
+                error = "This song is too big for the phone's memory.";
+            } catch (Exception e) {
+                error = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+            }
+            String failed = error;
+            ui.post(() -> {
+                busy = false;
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                if (failed != null) status.setText(failed);
+                refresh();
+            });
+        });
+    }
+
+    private void refresh() {
+        if (parts.getChildCount() == 0) listParts();
+        boolean ready = !busy && song != null && !stale;
+        create.setEnabled(!busy && song != null);
+        find.setEnabled(!busy);
+        open.setEnabled(!busy);
+        cancel.setEnabled(busy);
+        play.setEnabled(ready);
+        saveMp3.setEnabled(ready);
+        saveWav.setEnabled(ready);
+        seek.setEnabled(ready);
+        enable(chips, !busy);                   // settings must not change under a running render
+        enable(parts, !busy);
+    }
+
+    private static void enable(View view, boolean on) {
+        view.setEnabled(on);
+        if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) enable(group.getChildAt(i), on);
+        }
+    }
+
+    private File wav() {
+        return new File(getCacheDir(), "orchestra.wav");
+    }
+
+    private String displayName(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst() && c.getString(0) != null) return c.getString(0);
+        } catch (RuntimeException ignored) {
+            // some providers cannot be queried; fall back to the address
+        }
+        String last = uri.getLastPathSegment();
+        return last == null ? "song" : last;
+    }
+
+    private static byte[] readAll(InputStream in) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buffer = new byte[16384];
+        for (int n; (n = in.read(buffer)) > 0; ) {
+            out.write(buffer, 0, n);
+            if (out.size() > Midi.MAX_BYTES) throw new IOException("That file is too large to be a MIDI song");
+        }
+        return out.toByteArray();
+    }
+
+    private static void copy(InputStream in, OutputStream out) throws IOException {
+        byte[] buffer = new byte[65536];
+        for (int n; (n = in.read(buffer)) > 0; ) out.write(buffer, 0, n);
+    }
+
+    @Override
+    protected void onDestroy() {
+        cancelled = true;
+        worker.shutdown();
+        stopPlayer();
+        super.onDestroy();
+    }
+
+    private LinearLayout column() {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        return l;
+    }
+
+    private LinearLayout row(View... views) {
+        LinearLayout l = new LinearLayout(this);
+        for (View v : views) l.addView(v, new LinearLayout.LayoutParams(0, -2, 1));
+        return l;
+    }
+
+    private TextView text(String s, int size) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(size);
+        t.setTextColor(TEXT);
+        return t;
+    }
+
+    private Button button(String label, View.OnClickListener click) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setAllCaps(false);
+        b.setOnClickListener(click);
+        return b;
+    }
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+}
