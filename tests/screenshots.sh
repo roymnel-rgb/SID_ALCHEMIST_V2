@@ -17,7 +17,8 @@ shot() { adb exec-out screencap -p > "shots/$1.png"; }
 adb shell am start -W -n $APP/.MainActivity; sleep 8; shot 1-empty
 start 0; sleep 8; shot 2-parts
 start 1; sleep 3; shot 3-working; sleep 40; shot 4-stage
-start 2; sleep 45; shot 5-scopes
+start 2; sleep 30; shot 5-scopes
+adb shell am start -W -n $APP/.SearchActivity --es query "greensleeves" ; sleep 12; shot 6-search
 
 echo "=== crashes ==="
 adb logcat -d -b crash | tail -40

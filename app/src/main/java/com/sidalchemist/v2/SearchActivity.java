@@ -43,11 +43,6 @@ public class SearchActivity extends Activity {
         super.onCreate(saved);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setFitsSystemWindows(true);
-        root.setBackgroundColor(Ui.CASE);
-        getWindow().getDecorView().setSystemUiVisibility(
-                android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
-                        | android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         root.addView(new BadgeView(this), new LinearLayout.LayoutParams(-1, Ui.dp(this, 34)));
         TextView hint = new TextView(this);
         hint.setText("Open a result and tap its MIDI download. Back returns to the app.");
@@ -73,7 +68,7 @@ public class SearchActivity extends Activity {
         web.setDownloadListener((url, agent, disposition, mime, length) ->
                 download(url, agent, URLUtil.guessFileName(url, disposition, mime)));
         root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
-        setContentView(root);
+        setContentView(Ui.inCase(this, root));
         web.loadUrl("https://duckduckgo.com/?q=" + Uri.encode(getIntent().getStringExtra(QUERY) + " midi download"));
     }
 

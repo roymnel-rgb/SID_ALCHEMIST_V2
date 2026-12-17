@@ -81,9 +81,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
-        setContentView(build());
-        getWindow().getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        setContentView(Ui.inCase(this, build()));
         refresh();
         if (saved == null) handle(getIntent());
         if (saved == null && getResources().getBoolean(R.bool.demo_hook)) demo();
@@ -125,8 +123,6 @@ public class MainActivity extends Activity {
     // ---------------------------------------------------------------- layout
     private View build() {
         LinearLayout root = column();
-        root.setFitsSystemWindows(true);
-        root.setBackgroundColor(Ui.CASE);
         root.setFocusableInTouchMode(true);     // no keyboard until the search box is tapped
         root.setPadding(dp(10), dp(6), dp(10), dp(8));
         root.addView(new BadgeView(this), new LinearLayout.LayoutParams(-1, dp(36)));

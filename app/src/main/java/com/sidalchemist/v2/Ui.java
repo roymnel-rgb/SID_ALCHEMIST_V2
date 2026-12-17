@@ -129,5 +129,19 @@ final class Ui {
         b.setPadding(side, 0, side, dp(c, 2));
     }
 
+    /** Beige all the way to the edges, with the content kept clear of the system bars. */
+    static View inCase(android.app.Activity activity, View content) {
+        android.view.Window window = activity.getWindow();
+        window.setStatusBarColor(CASE);             // ignored from Android 15, where the frame shows through
+        window.setNavigationBarColor(CASE);
+        window.getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        android.widget.FrameLayout frame = new android.widget.FrameLayout(activity);
+        frame.setBackgroundColor(CASE);
+        frame.setFitsSystemWindows(true);
+        frame.addView(content);
+        return frame;
+    }
+
     private Ui() {}
 }
