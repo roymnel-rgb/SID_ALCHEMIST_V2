@@ -37,3 +37,11 @@ MIDI files you download keep their own rights; this app grants none.
 - Eight live oscilloscopes, one per chip.
 
 The screen font is VT323 (SIL Open Font License, see `app/src/main/assets/vt323-OFL.txt`).
+
+## Linux (Zorin OS, Ubuntu)
+The desktop app in `linux/` uses the same music core as the Android app.
+
+    linux/build.sh
+    sudo apt install ./linux/sid-alchemist-v2_2.2.0_amd64.deb
+
+"Find MIDI online" opens your web browser; MIDI or zip files that appear in Downloads are loaded automatically.

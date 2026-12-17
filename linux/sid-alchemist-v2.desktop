@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=SID Alchemist V2
+Comment=MIDI to an 8-SID orchestra
+Exec=sid-alchemist-v2 %f
+Icon=sid-alchemist-v2
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+MimeType=audio/midi;audio/x-midi;
+StartupWMClass=com-sidalchemist-v2-linux-App
