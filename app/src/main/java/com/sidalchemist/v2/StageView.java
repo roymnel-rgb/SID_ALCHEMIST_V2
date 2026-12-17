@@ -48,13 +48,15 @@ class StageView extends View {
         paint.setStyle(Paint.Style.FILL);
         paint.setTextAlign(Paint.Align.CENTER);
         paint.setTextSize(12 * density);
-        paint.setColor(MainActivity.ACCENT);
+        paint.setTypeface(Ui.font(getContext()));
+        paint.setTextSize(16 * density);
+        paint.setColor(Ui.SCREEN_DIM);
         float middle = getWidth() / 2f;
         c.drawText(song == null ? "Load a song to seat your orchestra" : "back of the hall", middle, 12 * density, paint);
         c.drawText("▲ you are here", middle, getHeight() - 6 * density, paint);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(density);
-        paint.setColor(Color.argb(70, 134, 122, 222));
+        paint.setColor(Color.argb(80, 195, 186, 255));
         for (int ring = 1; ring <= 3; ring++) {
             float radius = ring * (getHeight() - 40 * density) / 3;
             c.drawCircle(middle, getHeight() - 20 * density, radius, paint);
@@ -67,7 +69,7 @@ class StageView extends View {
             paint.setColor(COLOURS[i % COLOURS.length]);
             paint.setAlpha(p.muted ? 60 : 255);
             c.drawCircle(x, y, (p == held ? 22 : 17) * density, paint);
-            paint.setColor(MainActivity.TEXT);
+            paint.setColor(0xFFFFFFFF);
             paint.setAlpha(p.muted ? 90 : 255);
             String name = p.name.length() > 14 ? p.name.substring(0, 13) + "…" : p.name;
             c.drawText(name, x, y + 31 * density, paint);

@@ -6,7 +6,7 @@ import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.database.Cursor;
 import android.graphics.Color;
-import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.media.MediaPlayer;
 import android.net.Uri;
 import android.os.Bundle;
@@ -26,8 +26,6 @@ import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.FrameLayout;
 import android.widget.ProgressBar;
-import android.widget.RadioButton;
-import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Spinner;
@@ -53,9 +51,6 @@ import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
     private static final int OPEN = 1, SEARCH = 2, SAVE_MP3 = 3, SAVE_WAV = 4;
-    static final int BACKGROUND = Color.rgb(24, 20, 58), ACCENT = Color.rgb(134, 122, 222),
-            TEXT = Color.rgb(230, 228, 250);
-
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
 
@@ -78,23 +73,47 @@ public class MainActivity extends Activity {
     private ScopeView scopes;
     private Button[] tabs;
     private Spinner styles;
-    private CheckBox conduct;
-    private RadioGroup chips;
-    private Button create, play, saveMp3, saveWav, cancel, find, open;
+    private LinearLayout chips;
+    private ScreenFrame monitor;
+    private Button create, play, saveMp3, saveWav, cancel, find, open, conduct;
     private SeekBar seek;
 
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         setContentView(build());
+        getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         refresh();
         if (saved == null) handle(getIntent());
+        if (saved == null && getResources().getBoolean(R.bool.demo_hook)) demo();
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         handle(intent);
+    }
+
+    /** Only in screenshot builds: loads demo.mid and shows the requested page. */
+    private void demo() {
+        int page = getIntent().getIntExtra("page", -1);
+        if (page < 0) return;
+        File file = new File(getFilesDir(), "demo.mid");
+        background("Reading demo", () -> {
+            try (InputStream in = new FileInputStream(file)) {
+                loaded(Midi.parse(readAll(in)), "He's a Demo");
+            }
+        });
+        ui.postDelayed(() -> {
+            if (page > 0) {
+                orchestrate();
+                ui.postDelayed(() -> {
+                    show(page == 3 ? 0 : page);
+                    if (page == 2) togglePlay();
+                }, 25000);
+            }
+        }, 2000);
     }
 
     private void handle(Intent intent) {
@@ -107,18 +126,25 @@ public class MainActivity extends Activity {
     private View build() {
         LinearLayout root = column();
         root.setFitsSystemWindows(true);
-        root.setBackgroundColor(BACKGROUND);
-        int pad = dp(14);
-        root.setPadding(pad, pad, pad, pad);
+        root.setBackgroundColor(Ui.CASE);
+        root.setFocusableInTouchMode(true);     // no keyboard until the search box is tapped
+        root.setPadding(dp(10), dp(6), dp(10), dp(8));
+        root.addView(new BadgeView(this), new LinearLayout.LayoutParams(-1, dp(36)));
 
-        TextView heading = text("SID ALCHEMIST V2", 22);
-        heading.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        root.addView(heading);
+        // ---- the screen
+        ScreenFrame screen = new ScreenFrame(this);
+        monitor = screen;
+        LinearLayout.LayoutParams fill = new LinearLayout.LayoutParams(-1, 0, 1);
+        fill.topMargin = dp(6);
+        root.addView(screen, fill);
 
         query = new EditText(this);
         query.setHint("Song and artist");
-        query.setTextColor(TEXT);
-        query.setHintTextColor(ACCENT);
+        query.setTypeface(Ui.font(this));
+        query.setTextSize(22);
+        query.setTextColor(Color.WHITE);
+        query.setHintTextColor(Ui.SCREEN_DIM);
+        query.setBackgroundTintList(ColorStateList.valueOf(Ui.SCREEN_DIM));
         query.setSingleLine(true);
         query.setInputType(InputType.TYPE_CLASS_TEXT);
         query.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
@@ -126,19 +152,22 @@ public class MainActivity extends Activity {
             search();
             return true;
         });
-        root.addView(query);
-        find = button("Find MIDI online", v -> search());
-        open = button("Open a file", v -> {
+        screen.addView(query);
+        find = Ui.screenButton(this, "Find MIDI online", v -> search());
+        open = Ui.screenButton(this, "Open a file", v -> {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
             i.setType("*/*");                       // providers disagree about MIDI's MIME type
             startActivityForResult(i, OPEN);
         });
-        root.addView(row(find, open));
+        screen.addView(row(36, find, open));
 
-        songLabel = text("", 16);
-        songLabel.setPadding(0, dp(10), 0, dp(4));
-        root.addView(songLabel);
+        songLabel = Ui.screenText(this, "", 19);
+        songLabel.setTextColor(Color.WHITE);
+        songLabel.setSingleLine(true);
+        songLabel.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        songLabel.setPadding(0, dp(4), 0, dp(2));
+        screen.addView(songLabel);
 
         parts = column();
         ScrollView scroll = new ScrollView(this);
@@ -150,13 +179,30 @@ public class MainActivity extends Activity {
         pages.addView(partsPage);
         pages.addView(stage);
         pages.addView(scopes);
-        tabs = new Button[]{button("Parts", v -> show(0)), button("SID Stage", v -> show(1)),
-                button("Scopes", v -> show(2))};
-        root.addView(row(tabs));
-        root.addView(pages, new LinearLayout.LayoutParams(-1, 0, 1));
+        screen.addView(pages, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        status = Ui.screenText(this, "Ready.", 18);
+        status.setMinLines(2);
+        status.setMaxLines(3);
+        screen.addView(status);
+        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setMax(1000);
+        progress.setProgressTintList(ColorStateList.valueOf(Color.WHITE));
+        progress.setProgressBackgroundTintList(ColorStateList.valueOf(Ui.SCREEN_DIM));
+        screen.addView(progress, new LinearLayout.LayoutParams(-1, dp(8)));
+
+        // ---- the keyboard
+        tabs = new Button[]{Ui.functionKey(this, "Parts", v -> show(0)),
+                Ui.functionKey(this, "SID Stage", v -> show(1)), Ui.functionKey(this, "Scopes", v -> show(2))};
+        root.addView(spaced(row(38, tabs)));
 
         styles = new Spinner(this);
-        styles.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, Style.values()));
+        styles.setAdapter(styleAdapter());
+        GradientDrawable field = Ui.box(this, Ui.CASE_LIGHT, 7);
+        field.setStroke(dp(1), 0x55000000);
+        styles.setBackground(field);
+        styles.setPopupBackgroundDrawable(Ui.box(this, Ui.SCREEN_DEEP, 8));
+        styles.setContentDescription("Arranger style");
         styles.setSelection(style.ordinal());
         styles.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
@@ -171,45 +217,53 @@ public class MainActivity extends Activity {
             public void onNothingSelected(AdapterView<?> list) {
             }
         });
-        root.addView(styles);
-        conduct = new CheckBox(this);
-        conduct.setText("Conductor: build the music up");
-        conduct.setTextColor(TEXT);
-        conduct.setButtonTintList(ColorStateList.valueOf(ACCENT));
-        conduct.setChecked(conductor);
-        conduct.setOnCheckedChangeListener((b, checked) -> {
-            conductor = checked;
+        conduct = Ui.key(this, "Conductor", v -> {
+            conductor = !conductor;
             changed();
+            refresh();
         });
-        root.addView(conduct);
+        LinearLayout arranging = new LinearLayout(this);
+        arranging.addView(styles, new LinearLayout.LayoutParams(0, dp(46), 1));
+        LinearLayout.LayoutParams beside = new LinearLayout.LayoutParams(dp(124), dp(46));
+        beside.leftMargin = dp(6);
+        arranging.addView(conduct, beside);
+        root.addView(spaced(arranging));
 
-        chips = new RadioGroup(this);
-        chips.setOrientation(RadioGroup.HORIZONTAL);
-        for (int model : new int[]{Renderer.MIXED, 8580, 6581}) {
-            RadioButton b = new RadioButton(this);
-            b.setText(model == Renderer.MIXED ? "Mixed chips" : model == 8580 ? "8580 clean" : "6581 gritty");
-            b.setTextColor(TEXT);
-            b.setButtonTintList(ColorStateList.valueOf(ACCENT));
-            b.setId(model == Renderer.MIXED ? 1 : model);
-            chips.addView(b);
+        final int[] models = {Renderer.MIXED, 8580, 6581};
+        final Button[] choice = new Button[models.length];
+        for (int i = 0; i < models.length; i++) {
+            final int model = models[i];
+            choice[i] = Ui.key(this, model == Renderer.MIXED ? "Mixed chips" : model == 8580 ? "8580 clean"
+                    : "6581 gritty", v -> {
+                chipModel = model;
+                for (int k = 0; k < choice.length; k++) Ui.lamp(choice[k], models[k] == model);
+                changed();
+            });
+            Ui.lamp(choice[i], model == chipModel);
         }
-        chips.check(1);
-        chips.setOnCheckedChangeListener((g, id) -> {
-            chipModel = id == 1 ? Renderer.MIXED : id;
-            changed();
-        });
-        root.addView(chips);
+        chips = row(38, choice);
+        root.addView(spaced(chips));
 
-        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        progress.setMax(1000);
-        root.addView(progress);
-        status = text("", 13);
-        root.addView(status);
+        create = Ui.bigKey(this, "Orchestrate", v -> orchestrate());
+        cancel = Ui.bigKey(this, "Cancel", v -> cancelled = true);
+        play = Ui.key(this, "Play", v -> togglePlay());
+        play.setTextSize(19);
+        LinearLayout transport = new LinearLayout(this);
+        transport.addView(create, new LinearLayout.LayoutParams(0, dp(52), 2));
+        transport.addView(cancel, new LinearLayout.LayoutParams(0, dp(52), 2));
+        transport.addView(play, new LinearLayout.LayoutParams(0, dp(52), 1));
+        root.addView(spaced(transport));
         seek = new SeekBar(this);
+        seek.setProgressTintList(ColorStateList.valueOf(Ui.INK));
+        seek.setThumbTintList(ColorStateList.valueOf(Ui.LED_ON));
+        seek.setProgressBackgroundTintList(ColorStateList.valueOf(Ui.INK));
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar bar, int value, boolean fromUser) {
-                if (fromUser && player != null) player.seekTo(value);
+                if (fromUser && player != null) {
+                    player.seekTo(value);
+                    scopes.invalidate();
+                }
             }
 
             @Override
@@ -220,60 +274,92 @@ public class MainActivity extends Activity {
             public void onStopTrackingTouch(SeekBar bar) {
             }
         });
-        root.addView(seek);
-
-        create = button("Orchestrate", v -> orchestrate());
-        cancel = button("Cancel", v -> cancelled = true);
-        play = button("Play", v -> togglePlay());
-        root.addView(row(create, play, cancel));
-        saveMp3 = button("Save MP3", v -> save(SAVE_MP3, "audio/mpeg", ".mp3"));
-        saveWav = button("Save WAV", v -> save(SAVE_WAV, "audio/wav", ".wav"));
-        root.addView(row(saveMp3, saveWav));
+        root.addView(spaced(seek));
+        saveMp3 = Ui.key(this, "Save MP3", v -> save(SAVE_MP3, "audio/mpeg", ".mp3"));
+        saveWav = Ui.key(this, "Save WAV", v -> save(SAVE_WAV, "audio/wav", ".wav"));
+        root.addView(spaced(row(40, saveMp3, saveWav)));
         show(0);
         return root;
+    }
+
+    private ArrayAdapter<Style> styleAdapter() {
+        return new ArrayAdapter<Style>(this, 0, Style.values()) {
+            @Override
+            public View getView(int position, View reuse, android.view.ViewGroup parent) {
+                TextView t = Ui.screenText(MainActivity.this, Style.values()[position].label + "  \u25BE", 20);
+                t.setTextColor(Ui.INK);
+                t.setSingleLine(true);
+                t.setGravity(Gravity.CENTER_VERTICAL);
+                t.setPadding(dp(12), 0, dp(6), 0);
+                t.setLayoutParams(new android.view.ViewGroup.LayoutParams(-1, -1));
+                return t;
+            }
+
+            @Override
+            public View getDropDownView(int position, View reuse, android.view.ViewGroup parent) {
+                Style s = Style.values()[position];
+                LinearLayout item = column();
+                item.setPadding(dp(14), dp(8), dp(14), dp(8));
+                TextView name = Ui.screenText(MainActivity.this, s.label, 22);
+                name.setTextColor(Color.WHITE);
+                item.addView(name);
+                item.addView(Ui.screenText(MainActivity.this, s.hint, 17));
+                return item;
+            }
+        };
     }
 
     private void show(int page) {
         View[] pages = {partsPage, stage, scopes};
         for (int i = 0; i < pages.length; i++) {
             pages[i].setVisibility(i == page ? View.VISIBLE : View.GONE);
-            tabs[i].setAlpha(i == page ? 1f : 0.55f);
+            tabs[i].setSelected(i == page);
+            Ui.lamp(tabs[i], i == page);
         }
     }
 
     private void listParts() {
         parts.removeAllViews();
         if (song == null) {
-            parts.addView(text("Search for a song, or open a .mid file you already have.\n\n"
-                    + "Use files for your own listening: a free download does not make the song yours to share.", 14));
+            TextView boot = Ui.screenText(this, "**** SID ALCHEMIST V2 ****\n8 SID SYSTEM   24 VOICES FREE", 19);
+            boot.setGravity(Gravity.CENTER_HORIZONTAL);
+            boot.setPadding(0, dp(14), 0, dp(14));
+            parts.addView(boot);
+            parts.addView(Ui.screenText(this, "Search for a song, or open a .mid file you already have.\n\n"
+                    + "Use files for your own listening: a free download does not make the song yours to share.", 18));
             return;
         }
-        for (Song.Part p : song.parts) {
+        for (int i = 0; i < song.parts.size(); i++) {
+            Song.Part p = song.parts.get(i);
             CheckBox on = new CheckBox(this);
-            on.setText(String.format(Locale.US, "%s · %d notes", p.name, p.notes.size()));
-            on.setTextColor(TEXT);
-            on.setButtonTintList(ColorStateList.valueOf(ACCENT));
+            on.setText(String.format(Locale.US, "%s\n%d notes", p.name, p.notes.size()));
+            on.setTypeface(Ui.font(this));
+            on.setTextSize(18);
+            on.setTextColor(Color.WHITE);
+            on.setButtonTintList(ColorStateList.valueOf(StageView.COLOURS[i % StageView.COLOURS.length]));
             on.setChecked(!p.muted);
             on.setOnCheckedChangeListener((b, checked) -> {
                 p.muted = !checked;
                 stage.invalidate();
                 changed();
             });
-            Button sound = button(p.patch.name, null);
+            Button sound = Ui.screenButton(this, p.patch.name, null);
             sound.setClickable(!p.drums);
             if (!p.drums) sound.setOnClickListener(v -> {
                 String[] names = new String[Patch.CHOICES.length];
-                for (int i = 0; i < names.length; i++) names[i] = Patch.CHOICES[i].name;
+                for (int k = 0; k < names.length; k++) names[k] = Patch.CHOICES[k].name;
                 new AlertDialog.Builder(this).setTitle(p.name).setItems(names, (d, which) -> {
                     p.patch = Patch.CHOICES[which];
                     sound.setText(p.patch.name);
                     changed();
                 }).show();
             });
+            else sound.setAlpha(0.55f);
             LinearLayout line = new LinearLayout(this);
             line.setGravity(Gravity.CENTER_VERTICAL);
+            line.setPadding(0, dp(3), 0, dp(3));
             line.addView(on, new LinearLayout.LayoutParams(0, -2, 1));
-            line.addView(sound, new LinearLayout.LayoutParams(dp(150), -2));
+            line.addView(sound, new LinearLayout.LayoutParams(dp(132), dp(36)));
             parts.addView(line);
         }
     }
@@ -465,6 +551,9 @@ public class MainActivity extends Activity {
         if (parts.getChildCount() == 0) listParts();
         boolean ready = !busy && song != null && !stale;
         create.setEnabled(!busy && song != null);
+        create.setVisibility(busy ? View.GONE : View.VISIBLE);
+        cancel.setVisibility(busy ? View.VISIBLE : View.GONE);
+        monitor.setLoading(busy);
         find.setEnabled(!busy);
         open.setEnabled(!busy);
         cancel.setEnabled(busy);
@@ -476,6 +565,7 @@ public class MainActivity extends Activity {
         styles.setEnabled(!busy);
         stage.setEnabled(!busy);
         conduct.setEnabled(!busy && style != Style.CLASSIC);
+        Ui.lamp(conduct, conductor && style != Style.CLASSIC);
         enable(parts, !busy);
     }
 
@@ -534,26 +624,21 @@ public class MainActivity extends Activity {
         return l;
     }
 
-    private LinearLayout row(View... views) {
+    private LinearLayout row(int height, View... views) {
         LinearLayout l = new LinearLayout(this);
-        for (View v : views) l.addView(v, new LinearLayout.LayoutParams(0, -2, 1));
+        for (int i = 0; i < views.length; i++) {
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(height), 1);
+            if (i > 0) p.leftMargin = dp(6);
+            l.addView(views[i], p);
+        }
         return l;
     }
 
-    private TextView text(String s, int size) {
-        TextView t = new TextView(this);
-        t.setText(s);
-        t.setTextSize(size);
-        t.setTextColor(TEXT);
-        return t;
-    }
-
-    private Button button(String label, View.OnClickListener click) {
-        Button b = new Button(this);
-        b.setText(label);
-        b.setAllCaps(false);
-        b.setOnClickListener(click);
-        return b;
+    private View spaced(View v) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+        p.topMargin = dp(6);
+        v.setLayoutParams(p);
+        return v;
     }
 
     private int dp(int v) {

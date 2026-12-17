@@ -44,10 +44,16 @@ public class SearchActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setFitsSystemWindows(true);
-        root.setBackgroundColor(MainActivity.BACKGROUND);
+        root.setBackgroundColor(Ui.CASE);
+        getWindow().getDecorView().setSystemUiVisibility(
+                android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                        | android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        root.addView(new BadgeView(this), new LinearLayout.LayoutParams(-1, Ui.dp(this, 34)));
         TextView hint = new TextView(this);
         hint.setText("Open a result and tap its MIDI download. Back returns to the app.");
-        hint.setTextColor(MainActivity.TEXT);
+        hint.setTextColor(Ui.INK);
+        hint.setTypeface(Ui.font(this));
+        hint.setTextSize(18);
         hint.setPadding(24, 16, 24, 16);
         root.addView(hint);
 

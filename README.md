@@ -35,3 +35,5 @@ MIDI files you download keep their own rights; this app grants none.
 - Mixed 6581/8580 orchestra, per-chip filter sweeps, pulse-width movement and attack effects.
 - SID Stage: drag instruments left, right, near or far.
 - Eight live oscilloscopes, one per chip.
+
+The screen font is VT323 (SIL Open Font License, see `app/src/main/assets/vt323-OFL.txt`).

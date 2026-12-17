@@ -83,6 +83,13 @@ class ScopeView extends View {
         }
         setKeepScreenOn(playing);
         float width = getWidth() / 2f, height = getHeight() / 4f;
+        float gap = 2 * density;
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(Ui.SCREEN_DEEP);
+        for (int cell = 0; cell < Orchestrator.CHIPS; cell++) {
+            float x = (cell % 2) * width, y = (cell / 2) * height;
+            c.drawRect(x + gap, y + gap, x + width - gap, y + height - gap, paint);
+        }
         for (int cell = 0; cell < Orchestrator.CHIPS; cell++) {
             int chip = order[cell];
             float left = (cell % 2) * width, middle = (cell / 2) * height + height / 2;
@@ -110,8 +117,9 @@ class ScopeView extends View {
             paint.setStrokeWidth(1.4f * density);
             c.drawPath(path, paint);
             paint.setStyle(Paint.Style.FILL);
-            paint.setTextSize(10 * density);
-            paint.setColor(Color.argb(190, 230, 228, 250));
+            paint.setTypeface(Ui.font(getContext()));
+            paint.setTextSize(15 * density);
+            paint.setColor(Color.argb(220, 255, 255, 255));
             String name = labels[chip] == null ? "SID " + (cell + 1) : labels[chip];
             c.drawText(name, left + 6 * density, (cell / 2) * height + 12 * density, paint);
         }
