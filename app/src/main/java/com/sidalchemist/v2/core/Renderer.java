@@ -22,19 +22,30 @@ public final class Renderer {
         boolean at(double fraction);
     }
 
+    /** Chip choice: every chip the same, or each chip to suit its instrument. */
+    public static final int MIXED = 0;
+    /** The oscilloscope file holds one signed byte per chip, this many times a second. */
+    public static final int SCOPE_RATE = RATE / 4;
+
     public static boolean render(Orchestrator.Result arrangement, int model, File wav, Progress progress)
             throws IOException {
+        return render(arrangement, model, wav, null, progress);
+    }
+
+    public static boolean render(Orchestrator.Result arrangement, int model, File wav, File scope,
+                                 Progress progress) throws IOException {
         File temp = new File(wav.getPath() + ".raw");
         long[] chips = new long[Orchestrator.CHIPS];
         Player[] players = new Player[Orchestrator.CHIPS];
         try {
             for (int c = 0; c < chips.length; c++) {
-                chips[c] = Sid.create(model, Player.CLOCK, RATE);
+                int own = model != MIXED ? model : arrangement.gritty[c] ? 6581 : 8580;
+                chips[c] = Sid.create(own, Player.CLOCK, RATE);
                 if (chips[c] == 0) throw new IOException("The SID emulation could not start");
                 players[c] = new Player(arrangement, c);
             }
             int ticks = (int) ((arrangement.duration + 2.5) * Player.TICK_HZ);
-            float peak = mix(chips, players, ticks, temp, progress);
+            float peak = mix(arrangement, chips, players, ticks, temp, scope, progress);
             if (peak < 0) return false;
             writeWav(temp, wav, peak > 0 ? 0.89f / peak : 1f);
             return true;
@@ -45,25 +56,33 @@ public final class Renderer {
     }
 
     /** Returns the peak level, or -1 if cancelled. */
-    private static float mix(long[] chips, Player[] players, int ticks, File out, Progress progress)
-            throws IOException {
+    private static float mix(Orchestrator.Result arrangement, long[] chips, Player[] players, int ticks,
+                             File out, File scope, Progress progress) throws IOException {
         final int block = 100;                                    // half a second
         final double cyclesPerTick = Player.CLOCK / Player.TICK_HZ;
         int capacity = RATE;                                      // comfortably above one block
         short[][] audio = new short[chips.length][capacity];
         int[] filled = new int[chips.length];
         float[] left = new float[chips.length], right = new float[chips.length];
+        float[] send = new float[chips.length];
         for (int c = 0; c < chips.length; c++) {
-            double angle = (Orchestrator.PAN[c] + 1) * Math.PI / 4;
-            left[c] = (float) Math.cos(angle);
-            right[c] = (float) Math.sin(angle);
+            double angle = (arrangement.pan[c] * 0.85 + 1) * Math.PI / 4;
+            double near = 1 - 0.45 * arrangement.depth[c];          // further away is quieter
+            left[c] = (float) (Math.cos(angle) * near);
+            right[c] = (float) (Math.sin(angle) * near);
+            send[c] = (float) ((0.1 + 0.4 * arrangement.depth[c]) * arrangement.style.reverb);
         }
+        float[] offset = new float[chips.length];
+        byte[] traces = new byte[capacity * chips.length / 4];
+        int phase = 0;
         Reverb reverbLeft = new Reverb(0), reverbRight = new Reverb(23);
         // A simple DC blocker: the 6581 sits well off zero.
         float[] last = new float[4];
         float peak = 0;
+        float[] dry = new float[2];
         byte[] bytes = new byte[capacity * 8];
-        try (OutputStream stream = new BufferedOutputStream(new FileOutputStream(out))) {
+        try (OutputStream stream = new BufferedOutputStream(new FileOutputStream(out));
+             OutputStream trace = scope == null ? null : new BufferedOutputStream(new FileOutputStream(scope))) {
             for (int start = 0; start < ticks; start += block) {
                 int end = Math.min(ticks, start + block);
                 int frames = Integer.MAX_VALUE;
@@ -82,12 +101,20 @@ public final class Renderer {
                     }
                     frames = Math.min(frames, filled[c]);
                 }
+                int traced = 0;
                 for (int i = 0; i < frames; i++) {
-                    float l = 0, r = 0;
+                    float l = 0, r = 0, wetLeft = 0, wetRight = 0;
+                    boolean sample = trace != null && phase++ % 4 == 0;
                     for (int c = 0; c < chips.length; c++) {
                         float x = audio[c][i] / 32768f;
                         l += x * left[c];
                         r += x * right[c];
+                        wetLeft += x * left[c] * send[c];
+                        wetRight += x * right[c] * send[c];
+                        offset[c] += 0.002f * (x - offset[c]);
+                        if (sample) {
+                            traces[traced++] = (byte) Math.max(-127, Math.min(127, (int) ((x - offset[c]) * 400)));
+                        }
                     }
                     float hl = l - last[0] + 0.9985f * last[1];
                     float hr = r - last[2] + 0.9985f * last[3];
@@ -95,13 +122,17 @@ public final class Renderer {
                     last[1] = hl;
                     last[2] = r;
                     last[3] = hr;
-                    l = hl + 0.22f * reverbLeft.process(hl);
-                    r = hr + 0.22f * reverbRight.process(hr);
+                    // The reverb buses are not DC-blocked; take the offset out of their input.
+                    dry[0] += 0.002f * (wetLeft - dry[0]);
+                    dry[1] += 0.002f * (wetRight - dry[1]);
+                    l = hl + reverbLeft.process(wetLeft - dry[0]);
+                    r = hr + reverbRight.process(wetRight - dry[1]);
                     peak = Math.max(peak, Math.max(Math.abs(l), Math.abs(r)));
                     putFloat(bytes, i * 8, l);
                     putFloat(bytes, i * 8 + 4, r);
                 }
                 stream.write(bytes, 0, frames * 8);
+                if (trace != null) trace.write(traces, 0, traced);
                 // The chips can drift apart by a sample; carry the remainder over.
                 for (int c = 0; c < chips.length; c++) {
                     filled[c] -= frames;

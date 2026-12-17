@@ -28,3 +28,10 @@ GPL-2.0-or-later (see `LICENSE`), because it includes
 [libresidfp](https://github.com/libsidplayfp/libresidfp). The MP3 encoder is
 [LAME](https://lame.sourceforge.io) (LGPL, `app/src/main/cpp/lame/COPYING`).
 MIDI files you download keep their own rights; this app grants none.
+
+## New in 2.1
+- Arranger styles: Classic (close to 2.0), Symphony, 1980s game loader, Demoscene party, Music box.
+- Conductor: a quiet opening that builds with how busy and loud the music is.
+- Mixed 6581/8580 orchestra, per-chip filter sweeps, pulse-width movement and attack effects.
+- SID Stage: drag instruments left, right, near or far.
+- Eight live oscilloscopes, one per chip.

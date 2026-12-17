@@ -22,11 +22,15 @@ import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
+import android.widget.FrameLayout;
 import android.widget.ProgressBar;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
+import android.widget.Spinner;
 import android.widget.TextView;
 
 import com.sidalchemist.v2.core.Midi;
@@ -35,6 +39,7 @@ import com.sidalchemist.v2.core.Orchestrator;
 import com.sidalchemist.v2.core.Patch;
 import com.sidalchemist.v2.core.Renderer;
 import com.sidalchemist.v2.core.Song;
+import com.sidalchemist.v2.core.Style;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -59,13 +64,21 @@ public class MainActivity extends Activity {
     private boolean stale = true;               // the rendered WAV does not match the settings
     private volatile boolean cancelled;
     private boolean busy;
-    private int chipModel = 8580;
+    private int chipModel = Renderer.MIXED;
+    private Style style = Style.SYMPHONY;
+    private boolean conductor = true;
     private MediaPlayer player;
 
     private EditText query;
     private TextView status, songLabel;
     private ProgressBar progress;
     private LinearLayout parts;
+    private View partsPage;
+    private StageView stage;
+    private ScopeView scopes;
+    private Button[] tabs;
+    private Spinner styles;
+    private CheckBox conduct;
     private RadioGroup chips;
     private Button create, play, saveMp3, saveWav, cancel, find, open;
     private SeekBar seek;
@@ -101,7 +114,6 @@ public class MainActivity extends Activity {
         TextView heading = text("SID ALCHEMIST V2", 22);
         heading.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         root.addView(heading);
-        root.addView(text("MIDI to an 8-SID orchestra", 13));
 
         query = new EditText(this);
         query.setHint("Song and artist");
@@ -131,21 +143,59 @@ public class MainActivity extends Activity {
         parts = column();
         ScrollView scroll = new ScrollView(this);
         scroll.addView(parts);
-        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        partsPage = scroll;
+        stage = new StageView(this, this::changed);
+        scopes = new ScopeView(this, () -> player);
+        FrameLayout pages = new FrameLayout(this);
+        pages.addView(partsPage);
+        pages.addView(stage);
+        pages.addView(scopes);
+        tabs = new Button[]{button("Parts", v -> show(0)), button("SID Stage", v -> show(1)),
+                button("Scopes", v -> show(2))};
+        root.addView(row(tabs));
+        root.addView(pages, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        styles = new Spinner(this);
+        styles.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, Style.values()));
+        styles.setSelection(style.ordinal());
+        styles.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> list, View v, int position, long id) {
+                if (style == Style.values()[position]) return;
+                style = Style.values()[position];
+                changed();
+                refresh();
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> list) {
+            }
+        });
+        root.addView(styles);
+        conduct = new CheckBox(this);
+        conduct.setText("Conductor: build the music up");
+        conduct.setTextColor(TEXT);
+        conduct.setButtonTintList(ColorStateList.valueOf(ACCENT));
+        conduct.setChecked(conductor);
+        conduct.setOnCheckedChangeListener((b, checked) -> {
+            conductor = checked;
+            changed();
+        });
+        root.addView(conduct);
 
         chips = new RadioGroup(this);
         chips.setOrientation(RadioGroup.HORIZONTAL);
-        for (int model : new int[]{8580, 6581}) {
+        for (int model : new int[]{Renderer.MIXED, 8580, 6581}) {
             RadioButton b = new RadioButton(this);
-            b.setText(model == 8580 ? "8580 (cleaner)" : "6581 (grittier)");
+            b.setText(model == Renderer.MIXED ? "Mixed chips" : model == 8580 ? "8580 clean" : "6581 gritty");
             b.setTextColor(TEXT);
             b.setButtonTintList(ColorStateList.valueOf(ACCENT));
-            b.setId(model);
+            b.setId(model == Renderer.MIXED ? 1 : model);
             chips.addView(b);
         }
-        chips.check(chipModel);
+        chips.check(1);
         chips.setOnCheckedChangeListener((g, id) -> {
-            chipModel = id;
+            chipModel = id == 1 ? Renderer.MIXED : id;
             changed();
         });
         root.addView(chips);
@@ -179,7 +229,16 @@ public class MainActivity extends Activity {
         saveMp3 = button("Save MP3", v -> save(SAVE_MP3, "audio/mpeg", ".mp3"));
         saveWav = button("Save WAV", v -> save(SAVE_WAV, "audio/wav", ".wav"));
         root.addView(row(saveMp3, saveWav));
+        show(0);
         return root;
+    }
+
+    private void show(int page) {
+        View[] pages = {partsPage, stage, scopes};
+        for (int i = 0; i < pages.length; i++) {
+            pages[i].setVisibility(i == page ? View.VISIBLE : View.GONE);
+            tabs[i].setAlpha(i == page ? 1f : 0.55f);
+        }
     }
 
     private void listParts() {
@@ -197,6 +256,7 @@ public class MainActivity extends Activity {
             on.setChecked(!p.muted);
             on.setOnCheckedChangeListener((b, checked) -> {
                 p.muted = !checked;
+                stage.invalidate();
                 changed();
             });
             Button sound = button(p.patch.name, null);
@@ -279,6 +339,9 @@ public class MainActivity extends Activity {
             songLabel.setText(String.format(Locale.US, "%s  (%d:%02d, %d parts)", title,
                     (int) song.duration / 60, (int) song.duration % 60, song.parts.size()));
             listParts();
+            stage.setSong(song);
+            scopes.clear();
+            show(0);
             status.setText("Ready. Press Orchestrate.");
             progress.setProgress(0);
         });
@@ -288,20 +351,24 @@ public class MainActivity extends Activity {
         stopPlayer();
         Song s = song;
         int model = chipModel;
+        Style chosen = style;
+        boolean build = conductor && chosen != Style.CLASSIC;
+        scopes.clear();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         stale = true;
         background("Playing it through 8 SID chips…", () -> {
-            Orchestrator.Result arrangement = Orchestrator.arrange(s);
+            Orchestrator.Result arrangement = Orchestrator.arrange(s, chosen, build);
             if (arrangement.placed == 0) throw new IOException("All parts are switched off");
-            boolean done = Renderer.render(arrangement, model, wav(), fraction -> {
+            boolean done = Renderer.render(arrangement, model, wav(), scope(), fraction -> {
                 ui.post(() -> progress.setProgress((int) (fraction * 1000)));
                 return !cancelled;
             });
             ui.post(() -> {
                 stale = !done;
+                if (done) scopes.load(scope(), arrangement);
                 status.setText(!done ? "Cancelled." : "Done. " + arrangement.placed + " notes on 24 voices"
                         + (arrangement.dropped > 0 ? ", " + arrangement.dropped + " left out in the busiest passages" : "")
-                        + ".");
+                        + ". Press Play.");
             });
         });
     }
@@ -322,6 +389,7 @@ public class MainActivity extends Activity {
             }
             player.start();
             play.setText("Pause");
+            scopes.invalidate();
             tick();
         } catch (IOException | IllegalStateException e) {
             stopPlayer();
@@ -405,6 +473,9 @@ public class MainActivity extends Activity {
         saveWav.setEnabled(ready);
         seek.setEnabled(ready);
         enable(chips, !busy);                   // settings must not change under a running render
+        styles.setEnabled(!busy);
+        stage.setEnabled(!busy);
+        conduct.setEnabled(!busy && style != Style.CLASSIC);
         enable(parts, !busy);
     }
 
@@ -414,6 +485,10 @@ public class MainActivity extends Activity {
             android.view.ViewGroup group = (android.view.ViewGroup) view;
             for (int i = 0; i < group.getChildCount(); i++) enable(group.getChildAt(i), on);
         }
+    }
+
+    private File scope() {
+        return new File(getCacheDir(), "scope.bin");
     }
 
     private File wav() {

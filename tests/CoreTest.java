@@ -115,6 +115,28 @@ public class CoreTest {
             Mp3.fromWav(new File(dir, "demo8580.wav"), o);
         }
         check(mp3.length() > 300_000, "MP3 written: " + mp3.length() + " bytes");
+        // Every style, with and without the Conductor, with mixed chips and oscilloscope data.
+        for (Style style : Style.values()) {
+            for (boolean conductor : new boolean[]{false, true}) {
+                Orchestrator.Result a = Orchestrator.arrange(song, style, conductor);
+                File wav = new File(dir, style.name() + (conductor ? "-c" : "") + ".wav");
+                File scope = new File(dir, "scope.bin");
+                Renderer.render(a, Renderer.MIXED, wav, scope, null);
+                double[] level = rms(wav);
+                double frames = (wav.length() - 44) / 4.0;
+                check(level[0] > 500 && level[1] > 500
+                                && Math.abs(scope.length() - frames / 4 * Orchestrator.CHIPS) < 64,
+                        String.format("%s conductor=%b: %d placed, %d extra, %d dropped, rms %.0f/%.0f",
+                                style, conductor, a.placed, a.doubled, a.dropped, level[0], level[1]));
+            }
+        }
+        // Moving every instrument to one side of the stage must move the sound there.
+        Song moved = Midi.parse(demo());
+        for (Song.Part p : moved.parts) p.x = -1;
+        File side = new File(dir, "left.wav");
+        Renderer.render(Orchestrator.arrange(moved, Style.SYMPHONY, false), 8580, side, null);
+        double[] sides = rms(side);
+        check(sides[0] > 2 * sides[1], String.format("stage moves the sound: %.0f / %.0f", sides[0], sides[1]));
         check(!Renderer.render(r, 8580, new File(dir, "cancel.wav"), f -> false), "cancel stops the render");
 
         // 40 simultaneous notes: melody survives, the excess is dropped.

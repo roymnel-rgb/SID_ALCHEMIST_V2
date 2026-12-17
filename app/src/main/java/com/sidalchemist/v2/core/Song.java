@@ -25,6 +25,8 @@ public final class Song {
         // User choices.
         public boolean muted;
         public Patch patch;
+        /** Seat on the stage: x from -1 (left) to 1 (right), depth from 0 (near) to 1 (far). */
+        public double x, depth;
     }
 
     public final List<Part> parts = new ArrayList<>();

@@ -237,6 +237,8 @@ public final class Midi {
             if (p.notes.isEmpty()) continue;
             p.notes.sort((x, y) -> x.start != y.start ? Double.compare(x.start, y.start) : y.pitch - x.pitch);
             p.patch = p.drums ? Patch.DRUMS : Patch.forProgram(p.program);
+            p.x = p.patch.seat;
+            p.depth = p.patch.depth;
             song.parts.add(p);
         }
         if (song.parts.isEmpty()) throw new IOException("That MIDI file contains no notes");
