@@ -14,6 +14,12 @@ android {
         versionName "2.1.0"
         ndk { abiFilters "arm64-v8a" }
     }
+    signingConfigs {
+        // GitHub builds keep a key here; elsewhere Android's own debug key is used.
+        if (rootProject.file("signing/debug.keystore").exists()) {
+            debug { storeFile rootProject.file("signing/debug.keystore") }
+        }
+    }
     externalNativeBuild {
         cmake { path "src/main/cpp/CMakeLists.txt" }
     }

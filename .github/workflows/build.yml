@@ -18,11 +18,18 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.11.1"
-      # The same debug signing key is kept between builds, so a new APK installs over the old one.
+      # The same signing key is kept between builds, so a new APK installs over the old one.
       - uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: debug-keystore
+          path: signing/debug.keystore
+          key: signing-key-v1
+      - name: Create the signing key on first use
+        run: |
+          if [ ! -f signing/debug.keystore ]; then
+            mkdir -p signing
+            keytool -genkeypair -keystore signing/debug.keystore -storepass android -keypass android \
+              -alias androiddebugkey -dname "CN=Android Debug" -keyalg RSA -keysize 2048 -validity 10000
+          fi
       - name: Build
         run: gradle --no-daemon assembleDebug
       - uses: actions/upload-artifact@v4
