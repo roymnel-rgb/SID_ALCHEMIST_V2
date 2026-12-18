@@ -5,7 +5,11 @@ import argparse
 import sys
 from pathlib import Path
 
+import os
+
 from . import __version__
+
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 
 def _doctor() -> int:

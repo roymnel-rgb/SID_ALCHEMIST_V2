@@ -27,8 +27,26 @@ class MuScriptor:
 
         self.size = size
         self.device = device
-        dtype = torch.float16 if device.startswith("cuda") else torch.float32
-        self.model = TranscriptionModel.load_model(weights or size, device=device, dtype=dtype)
+        self.weights = weights
+        if device.startswith("cuda"):
+            # MuScriptor loads float32 weights straight onto the device before halving them, which
+            # needs twice the memory a 2 GB card has. Load and halve on the processor, then move.
+            model = TranscriptionModel.load_model(weights or size, device="cpu", dtype=torch.float16)
+            model._model.to(device)
+            model._model.condition_provider.float()
+            model._device = torch.device(device)
+            self.model = model
+        else:
+            self.model = TranscriptionModel.load_model(weights or size, device=device, dtype=torch.float32)
+
+    def to_cpu(self) -> None:
+        """Fall back to the processor (after the graphics card ran out of memory)."""
+        import torch
+        from muscriptor.transcription_model import TranscriptionModel
+        del self.model
+        torch.cuda.empty_cache()
+        self.device = "cpu"
+        self.model = TranscriptionModel.load_model(self.weights or self.size, device="cpu", dtype=torch.float32)
 
     def transcribe(self, audio16k: np.ndarray, instruments: list[str] | None = None, beam: int = 1,
                    lead_in: float = 0.0, progress=None, label: str = "") -> list[Note]:
@@ -43,7 +61,14 @@ class MuScriptor:
         open_notes: dict[int, tuple[float, int, str]] = {}
         notes: list[Note] = []
         source = label or f"muscriptor-{self.size}"
-        for ev in self.model.transcribe((wav, MODEL_SR), instruments=instruments or None, beam_size=beam):
+        try:
+            events = list(self.model.transcribe((wav, MODEL_SR), instruments=instruments or None, beam_size=beam))
+        except RuntimeError as exc:
+            if not self.device.startswith("cuda") or "out of memory" not in str(exc).lower():
+                raise
+            self.to_cpu()
+            events = list(self.model.transcribe((wav, MODEL_SR), instruments=instruments or None, beam_size=beam))
+        for ev in events:
             if isinstance(ev, NoteStartEvent):
                 open_notes[ev.index] = (ev.start_time, ev.pitch, ev.instrument)
             elif isinstance(ev, NoteEndEvent):
