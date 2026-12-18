@@ -35,8 +35,8 @@ class Options:
     model: str = "large"
     mode: str = "fusion"
     conditioning: bool = True
-    threshold: float = 0.0
-    cleanup: bool = True
+    threshold: float = 0.5            # best multi-instrument F1 on RWC-P (see docs/TRANSCRIPTION.md)
+    cleanup: bool = False             # no measurable gain on RWC-P
     harmonics: bool = True
     quantize: bool = False
     grid: int = 4

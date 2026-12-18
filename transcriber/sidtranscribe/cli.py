@@ -34,8 +34,12 @@ def _doctor() -> int:
                 HfApi().auth_check(f"MuScriptor/muscriptor-{size}")
                 print(f"Access to muscriptor-{size}: yes")
             except Exception as exc:            # gated, not logged in, or offline
-                print(f"Access to muscriptor-{size}: no ({type(exc).__name__}). Accept the licence on "
-                      f"huggingface.co/MuScriptor/muscriptor-{size} and run 'hf auth login'.")
+                kind = type(exc).__name__
+                if "Offline" in kind or "Connection" in kind or "Timeout" in kind:
+                    print(f"Access to muscriptor-{size}: could not check ({kind}: no internet connection?)")
+                else:
+                    print(f"Access to muscriptor-{size}: no ({kind}). Accept the licence on "
+                          f"huggingface.co/MuScriptor/muscriptor-{size} and run 'hf auth login'.")
     except ImportError:
         problems += 1
     return 1 if problems else 0
@@ -51,9 +55,10 @@ def main(argv: list[str] | None = None) -> int:
                    help="mix: whole recording; stems: Demucs stems; fusion: both combined (default)")
     p.add_argument("--no-conditioning", action="store_true",
                    help="skip the second pass that is told which instruments the first pass heard")
-    p.add_argument("--threshold", type=float, default=0.0,
-                   help="drop notes found by fewer than this share of the passes able to hear them (0-1)")
-    p.add_argument("--no-cleanup", action="store_true", help="keep fragments, very short notes and overtones")
+    p.add_argument("--threshold", type=float, default=0.5,
+                   help="keep notes found by at least this share of the passes able to hear them (0-1; "
+                        "default 0.5, the benchmark's best; 0 keeps everything)")
+    p.add_argument("--cleanup", action="store_true", help="drop very short unconfirmed notes and overtone duplicates")
     p.add_argument("--quantize", action="store_true", help="snap notes to the beat grid")
     p.add_argument("--grid", type=int, default=4, help="steps per beat when quantizing (4 = sixteenths)")
     p.add_argument("--device", default="auto", help="auto, cpu or cuda")
@@ -75,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
     src = Path(a.audio)
     out = Path(a.output) if a.output else src.with_suffix(".mid")
     opts = engine.Options(model=a.model, mode=a.mode, conditioning=not a.no_conditioning,
-                          threshold=a.threshold, cleanup=not a.no_cleanup, quantize=a.quantize, grid=a.grid,
+                          threshold=a.threshold, cleanup=a.cleanup, quantize=a.quantize, grid=a.grid,
                           device=a.device, beam=a.beam, start=a.start, end=a.end, weights=a.weights,
                           split_vocals=not a.one_vocal_track, pitch_tracking=a.track_lines)
 
