@@ -18,6 +18,15 @@ GPU_GB = {"small": 0.8, "medium": 1.4, "large": 4.0}
 CPU_GB = {"small": 1.0, "medium": 2.0, "large": 7.0}
 
 
+def move_device_attributes(model, device) -> None:
+    """MuScriptor's conditioners remember the device they were built on; point them at the new one."""
+    import torch
+    model._device = device
+    for module in model._model.modules():
+        if isinstance(getattr(module, "device", None), (torch.device, str)):
+            module.device = device
+
+
 class MuScriptor:
     def __init__(self, size: str = "large", device: str = "cpu", weights: str | None = None):
         if size not in SIZES and weights is None:
@@ -34,7 +43,7 @@ class MuScriptor:
             model = TranscriptionModel.load_model(weights or size, device="cpu", dtype=torch.float16)
             model._model.to(device)
             model._model.condition_provider.float()
-            model._device = torch.device(device)
+            move_device_attributes(model, torch.device(device))
             self.model = model
         else:
             self.model = TranscriptionModel.load_model(weights or size, device=device, dtype=torch.float32)
@@ -64,8 +73,11 @@ class MuScriptor:
         try:
             events = list(self.model.transcribe((wav, MODEL_SR), instruments=instruments or None, beam_size=beam))
         except RuntimeError as exc:
-            if not self.device.startswith("cuda") or "out of memory" not in str(exc).lower():
+            if not self.device.startswith("cuda"):
                 raise
+            import sys
+            print(f"Graphics card failed ({str(exc).splitlines()[0][:120]}); continuing on the processor.",
+                  file=sys.stderr, flush=True)
             self.to_cpu()
             events = list(self.model.transcribe((wav, MODEL_SR), instruments=instruments or None, beam_size=beam))
         for ev in events:
