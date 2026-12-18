@@ -32,7 +32,7 @@ PREFER = {"vocals": ["pitch:vocals", "stem:vocals", "mix:conditioned", "mix"],
 
 @dataclass
 class Options:
-    model: str = "large"
+    model: str = "medium"             # large was not measurably better on RWC-P and is ~4x slower
     mode: str = "fusion"
     conditioning: bool = True
     threshold: float = 0.5            # best multi-instrument F1 on RWC-P (see docs/TRANSCRIPTION.md)

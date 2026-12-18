@@ -49,8 +49,9 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="sid-transcribe", description=__doc__)
     p.add_argument("audio", nargs="?", help="MP3, WAV or FLAC file (or 'doctor' to check this computer)")
     p.add_argument("-o", "--output", help="MIDI file to write (default: next to the audio)")
-    p.add_argument("--model", default="large", choices=["small", "medium", "large"],
-                   help="MuScriptor size (default large: most accurate, slowest)")
+    p.add_argument("--model", default="medium", choices=["small", "medium", "large"],
+                   help="MuScriptor size (default medium; large is about 4 times slower and was not measurably "
+                        "better on the benchmark)")
     p.add_argument("--mode", default="fusion", choices=["mix", "stems", "fusion"],
                    help="mix: whole recording; stems: Demucs stems; fusion: both combined (default)")
     p.add_argument("--no-conditioning", action="store_true",

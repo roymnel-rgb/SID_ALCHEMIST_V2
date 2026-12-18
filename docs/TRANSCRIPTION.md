@@ -1,6 +1,7 @@
 # Audio to MIDI for SID Alchemist: research, design and results
 
-Status: prototype on branch `audio-transcription`, being benchmarked. Not integrated into the app.
+Status: prototype on branch `audio-transcription`, benchmarked; waiting for a listening test on the
+user's laptop before integration into the app.
 
 ## 1. What was evaluated
 
@@ -62,13 +63,78 @@ audio only via YouTube downloads), cloud inference of any kind.
   instrument family (vocals, bass, keys, guitar, strings, brass/winds, synth, drums).
 * **Runs** on GitHub's 4-core runners (public data only; the user's recordings never go there).
 
-## 5. Results
+## 5. Results (RWC-P, 18 clips every method finished; 30 s each)
 
-To be filled in from the benchmark run.
+Scores are F1 in percent, averaged over clips. "Fusion" is the default: mix, mix conditioned on the
+instruments heard, and the four Demucs stems, keeping notes that most passes able to hear them agree on
+(threshold 0.5).
+
+| Method | Notes (onset) | Notes + instrument (multi) | Frame | Drums | Vocals | Bass | Seconds per 30 s on 4 CPU cores |
+|---|---|---|---|---|---|---|---|
+| Basic Pitch | 24.4 | 2.6 | 42.4 | – | – | – | 1 |
+| YourMT3+ | 42.0 | 23.9 | 56.5 | 55.2 | 0 | 24.9 | 48 |
+| MuScriptor small, fusion | 50.1 | 29.2 | 64.7 | 60.6 | 49.6 | 63.2 | 137 |
+| MuScriptor medium, mix only | 51.8 | 29.2 | 64.4 | 54.5 | 38.7 | 59.1 | 105 |
+| **MuScriptor medium, fusion** | **54.1** | **33.0** | 66.3 | **63.8** | **59.2** | 71.8 | 387 |
+| MuScriptor large, mix only | 53.0 | 32.1 | 66.0 | 58.7 | 47.0 | 67.1 | 485 |
+| MuScriptor large, fusion | 53.6 | 33.0 | 66.3 | 60.7 | 52.4 | **74.4** | 1733 |
+| CREPE on vocal + bass stems | 15.3 | 6.9 | 26.4 | – | 32.8 | 43.0 | 182 |
+
+Vocals, bass and drums are onset F1 within that family. Full tables, including every variant and the
+other families, are in `docs/BENCHMARK_RWC-P.md`.
+
+**Paired differences** (mean over clips, 95 % bootstrap interval):
+
+| Comparison | Onset | Multi | Vocals |
+|---|---|---|---|
+| MuScriptor medium mix − YourMT3+ | +9.0 [+3.9, +14.9] | +5.5 [−0.3, +11.2] | +36.0 [+21.7, +50.4] |
+| MuScriptor large mix − YourMT3+ | +10.9 [+5.7, +17.2] | +8.1 [+3.4, +13.4] | +44.5 [+28.8, +59.5] |
+| Medium: fusion − mix | +2.3 [+0.6, +4.1] | +3.7 [+1.0, +7.1] | +25.0 [+11.7, +39.3] |
+| Medium: stems − mix | +3.2 [+0.3, +6.2] | +2.1 [−1.6, +6.4] | +17.3 [−0.2, +35.1] |
+| Medium: conditioning − mix | +0.4 [−0.9, +1.7] | +1.0 [−0.5, +3.1] | +1.6 [−1.3, +4.8] |
+| Large − medium, mix only | +1.2 [−1.2, +3.6] | +2.9 [−1.5, +7.4] | +12.0 [−5.1, +30.3] |
+| Large − medium, fusion | −0.5 [−2.7, +1.6] | −0.0 [−2.9, +2.8] | −2.5 [−7.9, +2.5] |
+
+**What this means**
+
+* MuScriptor is clearly better than YourMT3+ here, as its paper claims, most of all on vocals:
+  YourMT3+ never labels anything as a voice (singing comes out as saxophone or synth lead).
+* Source separation helps. Transcribing the Demucs stems and combining the passes adds 2 to 4 points
+  of note accuracy, and 25 points on vocals, over the mix alone.
+* The large model helps a single pass, but once passes are combined it is no better than medium, and it
+  is about 4.5 times slower. Medium fits the MX550's graphics memory; large does not. **Default: medium.**
+* Instrument conditioning gives small, non-significant gains; it is kept because the fusion uses it.
+* Requiring every pass to agree (threshold 1.0) loses 10 points: single passes are often right alone.
+* Not helpful, so off by default: joining touching notes (cut YourMT3+'s onset F1 from 42.8 to 34.1:
+  it merged real repeated notes), dropping short notes and overtone duplicates (no effect on single
+  passes; overtone removal cost vocals a few points), CREPE note tracking (worse than MuScriptor on
+  the same stems).
+* Timing: matched notes start a median 13–18 ms from the reference. After the measured lag is removed,
+  notes are still about 10 ms late on average.
+* Against the MuScriptor paper's RWC-P figures (full songs, their protocol), this harness gives both
+  YourMT3+ and MuScriptor about 6 points more, with the same gap between them; the difference is
+  probably the corrected vocal octaves and the 30-second clips.
+
+### Songscription comparison ("Let There Be Praise")
+
+Songscription's 30-second result (supplied as a sheet-music image; no MIDI available) covers the
+passage that starts about 51 s into the recording. Measured from the recording itself (CREPE and pYIN on
+the Demucs vocal and bass stems, MuScriptor, chroma): that passage is in E♭ at about 80 beats per
+minute, over a moving bass line (B♭, E♭, B♭, C, D, E♭...). Songscription's sheet is a semitone lower
+(D major), at ♩ = 70, with a held D under every beat. The tune is recognisably the same; the key, tempo
+and bass are not. Songscription is therefore not used as ground truth; tune agreement is reported
+only as a rough indication, and the user's listening is the real test.
 
 ## 6. Known limitations
 
 * No model handles two overlapping notes of the same pitch on the same instrument (tokenisation).
-* Velocities are estimates; MuScriptor and YourMT3+ predict none.
+* Velocities are estimates; MuScriptor and YourMT3+ predict none, and RWC-P has no performance
+  velocities to check them against.
+* The benchmark is 20 Japanese pop songs (one large-model clip unfinished at the time of writing);
+  gospel, orchestral and live recordings may behave differently. MulTTiPop would be a better pop test,
+  but its audio comes only from YouTube.
+* On a processor, fusion with the medium model takes about 13 times the length of the music
+  (4 cores); the large model about 58 times. Graphics-card speeds on the MX550 are not yet measured.
+* Small model only: chunks sometimes loop (one produced 700 copies of a hi-hat); the guard removes them.
 * The large model needs about 7 GB of memory on the processor and is slow there.
 * Commercial pop remains hard for every open model: MulTTiPop's authors report a best onset F1 of 38 %.

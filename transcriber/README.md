@@ -19,7 +19,7 @@ accept the licence on its Hugging Face page (small, medium, large) and run `hf a
 
 ```sh
 sid-transcribe song.mp3                       # writes song.mid (and song.notes.json)
-sid-transcribe song.mp3 --model medium        # faster, a little less accurate
+sid-transcribe song.mp3 --model large         # 4x slower; not measurably better on the benchmark
 sid-transcribe song.mp3 --threshold 0         # keep every note any pass found (default 0.5)
 sid-transcribe song.mp3 --quantize            # snap to sixteenths, for notation programs
 sid-transcribe song.mp3 --start 50 --end 80   # just part of the song
