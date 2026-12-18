@@ -40,7 +40,7 @@ def run_muscriptor(size: str, clips: list[Path], out: Path) -> None:
         mix_delay = None
         if r.grid is not None:
             mix_delay = float(r.grid.with_onset_delay([n.start for n in r.passes["mix"]]).onset_delay or 0.0)
-        save(out, f"muscriptor-{size}", clip, {k: _dump(v) for k, v in r.passes.items()},
+        save(out, f"muscriptor-{size}", clip, {k: _dump(v) for k, v in r.raw_passes.items()},
              {"seconds": r.seconds, "load_seconds": round(load_s, 1), "device": device, "beats": r.beats,
               "bpm": r.bpm, "onset_delay_mix": mix_delay})
 

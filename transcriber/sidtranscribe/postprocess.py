@@ -58,6 +58,22 @@ def combine(passes: dict[str, list[Note]], covers: dict[str, set[str]] | None = 
     return sort_notes(out)
 
 
+def drop_runaways(notes: list[Note], chunk: float = 5.0, repeats: int = 40, drum_repeats: int = 60) -> list[Note]:
+    """Remove the output of a chunk where the model got stuck repeating itself.
+
+    MuScriptor decodes 5-second chunks; now and then greedy decoding loops and fills a chunk with
+    hundreds of copies of one note (seen with the small model on dense rock). A pitch struck more
+    than `repeats` times in one chunk (drum sounds: `drum_repeats`) marks that instrument's notes
+    in that chunk as unusable.
+    """
+    counts = Counter((int(n.start // chunk), n.instrument, n.pitch) for n in notes)
+    bad = {(c, inst) for (c, inst, _), k in counts.items()
+           if k > (drum_repeats if inst == DRUMS else repeats)}
+    if not bad:
+        return notes
+    return [n for n in notes if (int(n.start // chunk), n.instrument) not in bad]
+
+
 def keep_confident(notes: list[Note], threshold: float) -> list[Note]:
     return [n for n in notes if n.confidence >= threshold - 1e-9]
 

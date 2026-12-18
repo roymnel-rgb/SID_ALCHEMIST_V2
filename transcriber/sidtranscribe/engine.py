@@ -57,6 +57,7 @@ class Result:
     seconds: dict[str, float] = field(default_factory=dict)
     devices: dict[str, str] = field(default_factory=dict)
     grid: object = None                       # MuScriptor BeatGrid, when beat tracking worked
+    raw_passes: dict[str, list[Note]] = field(default_factory=dict)   # before drop_runaways
 
 
 def present_instruments(notes: list[Note], share: float = 0.02, least: int = 6) -> list[str]:
@@ -134,9 +135,13 @@ def transcribe(path: str | Path, options: Options | None = None, log=print, prog
     def run(label, audio16, instruments=None):
         t = time.perf_counter()
         log(f"Transcribing: {label}" + (f" ({', '.join(instruments)})" if instruments else ""))
-        notes = model.transcribe(audio16, instruments=instruments, beam=o.beam, progress=stage, label=label)
+        raw = model.transcribe(audio16, instruments=instruments, beam=o.beam, progress=stage, label=label)
+        notes = postprocess.drop_runaways(raw)
+        if len(notes) < len(raw):
+            log(f"  removed {len(raw) - len(notes)} notes where the model got stuck repeating itself")
         result.seconds[label] = round(time.perf_counter() - t, 1)
         result.passes[label] = notes
+        result.raw_passes[label] = raw
         done[0] += 1
         return notes
 

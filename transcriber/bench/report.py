@@ -42,11 +42,13 @@ def _covers(passes: dict[str, list[Note]]) -> dict[str, set[str]]:
 
 def variants(record: dict) -> dict[str, list[Note]]:
     """Every way of using one method's saved passes that the report compares."""
-    passes = {k: _notes(v) for k, v in record["passes"].items()}
+    raw = {k: _notes(v) for k, v in record["passes"].items()}
+    passes = {k: postprocess.drop_runaways(v) for k, v in raw.items()}
     delay = record["info"].get("onset_delay_mix") or 0.0
     shifted = {k: [n.shifted(-delay) for n in v] for k, v in passes.items()}
     out = {}
     if record["method"].startswith("muscriptor"):
+        out["mix (raw model output)"] = [n.shifted(-delay) for n in raw["mix"]]
         out["mix (no lag fix)"] = passes["mix"]
         out["mix"] = shifted["mix"]
         if "mix:conditioned" in shifted:
@@ -66,7 +68,7 @@ def variants(record: dict) -> dict[str, list[Note]]:
         out["mix"] = passes["mix"]
     base = list(out.items())
     for name, notes in base:
-        if "no lag fix" in name:
+        if "no lag fix" in name or "raw" in name:
             continue
         out[f"{name} + clean-up"] = postprocess.cleanup([n.shifted(0) for n in notes], harmonics=False)
         out[f"{name} + clean-up + overtones"] = postprocess.cleanup([n.shifted(0) for n in notes], harmonics=True)

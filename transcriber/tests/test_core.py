@@ -159,3 +159,13 @@ def test_report_variants_from_saved_passes():
     full = {n.pitch for n in v["fusion, confidence >= 1.00"] if n.instrument == "voice"}
     assert full == {60, 61, 62, 63, 64}
     json.dumps({k: len(x) for k, x in v.items()})
+
+
+def test_runaway_chunks_are_removed():
+    good = [Note(0.25 * k, 0.25 * k + 0.05, 42, "drums") for k in range(40)]          # 4 per second
+    stuck = [Note(5.0 + 0.004 * k, 5.01 + 0.004 * k, 44, "drums") for k in range(700)]
+    melody = [Note(5.0 + 0.5 * k, 5.4 + 0.5 * k, 60, "voice") for k in range(8)]
+    out = postprocess.drop_runaways(good + stuck + melody)
+    assert len([n for n in out if n.is_drum and n.start < 5]) == 20       # the chunk before is kept
+    assert not [n for n in out if n.is_drum and n.start >= 5]              # the stuck chunk's drums go
+    assert len([n for n in out if n.instrument == "voice"]) == 8           # other instruments stay
