@@ -225,9 +225,19 @@ def transcribe(path: str | Path, options: Options | None = None, log=print, prog
     return result
 
 
-def save(result: Result, midi_path: str | Path, title: str = "", split_vocals: bool = True) -> Path:
+def save(result: Result, midi_path: str | Path, title: str = "", split_vocals: bool = True,
+         passes: bool = False) -> Path:
     path = midi_out.write(result.notes, midi_path, beats=result.beats, bpm=result.bpm, title=title,
                           split_vocals=split_vocals)
+    if passes:
+        mix = result.raw_passes.get("mix", [])
+        delay = float(result.grid.with_onset_delay([n.start for n in mix]).onset_delay or 0.0) \
+            if result.grid is not None and mix else result.onset_delay
+        Path(path).with_suffix(".passes.json").write_text(json.dumps({
+            "passes": {k: [[round(n.start, 4), round(n.end, 4), n.pitch, n.instrument] for n in v]
+                       for k, v in result.raw_passes.items()},
+            "info": {"onset_delay_mix": delay, "beats": result.beats, "bpm": result.bpm,
+                     "seconds": result.seconds, "devices": result.devices}}))
     side = Path(path).with_suffix(".notes.json")
     side.write_text(json.dumps({
         "notes": [{**{k: v for k, v in asdict(n).items() if k != "sources"}, "sources": sorted(n.sources)}

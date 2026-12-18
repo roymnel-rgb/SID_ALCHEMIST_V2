@@ -40,10 +40,13 @@ jobs:
           path: bench-data/clips
           key: rwcp-clips-${{ hashFiles('transcriber/bench/datasets.py') }}
       - if: steps.cache.outputs.cache-hit != 'true'
-        working-directory: transcriber
         run: |
-          sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
-          pip install numpy scipy mido pretty_midi
+          which ffmpeg || (sudo apt-get update -q && sudo apt-get install -y -q ffmpeg)
+          pip install numpy scipy mido pretty_midi remotezip
+      - if: steps.cache.outputs.cache-hit != 'true'
+        working-directory: transcriber
+        timeout-minutes: 90
+        run: |
           python -m bench.datasets ../bench-data
           rm -f ../bench-data/RWC-P.zip
           ls -la ../bench-data/clips | head -50

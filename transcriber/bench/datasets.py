@@ -69,27 +69,55 @@ def prepare(root: Path, songs: list[str] = SONGS) -> list[Path]:
     clips.mkdir(exist_ok=True)
     todo = [s for s in songs if not (clips / f"{s}.flac").exists()]
     if todo:
-        archive = root / "RWC-P.zip"
-        if not archive.exists():
-            subprocess.run(["curl", "-L", "--fail", "--retry", "5", "-o", str(archive), RWC_P_AUDIO], check=True)
-        with zipfile.ZipFile(archive) as z:
-            members = {Path(m).stem: m for m in z.namelist() if m.lower().endswith((".wav", ".flac"))}
-            for s in todo:
-                member = members.get(s) or next((m for k, m in members.items() if k.endswith(s[-4:])), None)
-                if member is None:
-                    raise FileNotFoundError(f"{s} is not in RWC-P.zip")
-                tmp = root / Path(member).name
-                with z.open(member) as src, open(tmp, "wb") as dst:
-                    dst.write(src.read())
-                subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(CLIP_START), "-t", str(CLIP_LENGTH),
-                                "-i", str(tmp), "-ar", "44100", "-ac", "2", str(clips / f"{s}.flac")], check=True)
-                tmp.unlink()
+        _fetch_clips(root, clips, todo)
     out = []
     for s in songs:
         ref = reference(s, annotations)
         (clips / f"{s}.json").write_text(json.dumps([n.__dict__ | {"sources": []} for n in ref]))
         out.append(clips / f"{s}.flac")
     return out
+
+
+def _cut(source: Path, target: Path) -> None:
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(CLIP_START), "-t", str(CLIP_LENGTH), "-i",
+                    str(source), "-ar", "44100", "-ac", "2", str(target)], check=True)
+
+
+def _fetch_clips(root: Path, clips: Path, songs: list[str]) -> None:
+    """Only the needed songs are read out of the 4.1 GB archive, with HTTP range requests when the
+    server allows them (remotezip); otherwise the whole archive is downloaded."""
+    def pick(names):
+        members = {Path(m).stem: m for m in names if m.lower().endswith((".wav", ".flac"))}
+        return {s: members.get(s) or next((m for k, m in members.items() if k.endswith(s[-4:])), None) for s in songs}
+
+    try:
+        from remotezip import RemoteZip
+        with RemoteZip(RWC_P_AUDIO) as z:
+            for s, member in pick(z.namelist()).items():
+                if member is None:
+                    raise FileNotFoundError(f"{s} is not in RWC-P.zip")
+                print(f"fetching {member} ({z.getinfo(member).file_size / 1e6:.0f} MB)", flush=True)
+                tmp = root / Path(member).name
+                with z.open(member) as src, open(tmp, "wb") as dst:
+                    while chunk := src.read(1 << 22):
+                        dst.write(chunk)
+                _cut(tmp, clips / f"{s}.flac")
+                tmp.unlink()
+        return
+    except Exception as exc:                  # no remotezip, or the server refused ranges
+        print(f"Reading parts of the archive failed ({exc}); downloading all of it", flush=True)
+    archive = root / "RWC-P.zip"
+    if not archive.exists():
+        subprocess.run(["curl", "-L", "--fail", "--retry", "5", "-o", str(archive), RWC_P_AUDIO], check=True)
+    with zipfile.ZipFile(archive) as z:
+        for s, member in pick(z.namelist()).items():
+            if member is None:
+                raise FileNotFoundError(f"{s} is not in RWC-P.zip")
+            tmp = root / Path(member).name
+            with z.open(member) as src, open(tmp, "wb") as dst:
+                dst.write(src.read())
+            _cut(tmp, clips / f"{s}.flac")
+            tmp.unlink()
 
 
 def load_reference(clip: Path) -> list[Note]:

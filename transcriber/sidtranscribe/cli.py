@@ -62,6 +62,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--end", type=float, help="last second of the recording to use")
     p.add_argument("--weights", help="local MuScriptor safetensors file instead of the download")
     p.add_argument("--one-vocal-track", action="store_true", help="do not split lead and backing vocals")
+    p.add_argument("--save-passes", action="store_true",
+                   help="also write every pass's raw notes (.passes.json), for comparing methods")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     a = p.parse_args(argv)
     if a.audio in (None, "doctor"):
@@ -86,7 +88,7 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:                     # shown to the user, not a traceback
         print(f"\nTranscription failed: {exc}", file=sys.stderr)
         return 1
-    engine.save(result, out, title=src.stem, split_vocals=opts.split_vocals)
+    engine.save(result, out, title=src.stem, split_vocals=opts.split_vocals, passes=a.save_passes)
     tracks = {}
     for n in result.notes:
         tracks[n.instrument] = tracks.get(n.instrument, 0) + 1
