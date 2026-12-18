@@ -68,6 +68,24 @@ def run_yourmt3(clips: list[Path], out: Path) -> None:
                                                            "device": device})
 
 
+def run_crepe_stems(clips: list[Path], out: Path) -> None:
+    """Demucs stems, then CREPE note tracking on the vocal and bass stems (no MuScriptor needed)."""
+    from sidtranscribe import audio, separate
+    from sidtranscribe.backends import pitchtrack
+    for clip in clips:
+        t = time.perf_counter()
+        stereo = audio.load(clip)
+        stems = separate.separate(stereo)
+        t_sep = time.perf_counter() - t
+        passes, seconds = {}, {"separation": round(t_sep, 1)}
+        for stem, inst in (("vocals", "voice"), ("bass", "electric_bass")):
+            t = time.perf_counter()
+            x16 = audio.mono(stems[stem])
+            passes[f"pitch:{stem}"] = _dump(pitchtrack.track(x16, inst, ornaments=True))
+            seconds[f"pitch:{stem}"] = round(time.perf_counter() - t, 1)
+        save(out, "crepe-stems", clip, passes, {"seconds": seconds})
+
+
 def run_basic_pitch(clips: list[Path], out: Path) -> None:
     """Spotify Basic Pitch: instrument-agnostic, included only as a baseline."""
     from basic_pitch.inference import predict
@@ -101,6 +119,8 @@ def main() -> None:
         run_yourmt3(clips, out)
     elif a.method == "basic-pitch":
         run_basic_pitch(clips, out)
+    elif a.method == "crepe-stems":
+        run_crepe_stems(clips, out)
     else:
         sys.exit(f"unknown method {a.method}")
 

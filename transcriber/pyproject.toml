@@ -21,6 +21,7 @@ dependencies = [
     "demucs>=4.0",
     "safetensors>=0.4",
     "huggingface_hub>=0.23",
+    "torchcrepe>=0.0.23",
 ]
 
 [project.optional-dependencies]

@@ -25,7 +25,8 @@ from .notes import DRUMS, FAMILY, Note, sort_notes
 BASS = ["electric_bass", "acoustic_bass", "contrabass", "synth_lead"]
 # Which pass may produce which families, and which pass is trusted first for each family.
 STEM_INSTRUMENTS = {"vocals": ["voice"], "bass": BASS, "drums": [DRUMS]}
-PREFER = {"vocals": ["stem:vocals", "mix:conditioned", "mix"], "bass": ["stem:bass", "mix:conditioned", "mix"],
+PREFER = {"vocals": ["pitch:vocals", "stem:vocals", "mix:conditioned", "mix"],
+          "bass": ["pitch:bass", "stem:bass", "mix:conditioned", "mix"],
           "drums": ["stem:drums", "mix:conditioned", "mix"]}
 
 
@@ -45,6 +46,7 @@ class Options:
     end: float | None = None
     weights: str | None = None
     split_vocals: bool = True
+    pitch_tracking: bool = False      # CREPE note tracking of the vocal and bass stems as extra passes
 
 
 @dataclass
@@ -179,11 +181,21 @@ def transcribe(path: str | Path, options: Options | None = None, log=print, prog
             notes = run(f"stem:{name}", s16, allowed)
             covers[f"stem:{name}"] = {FAMILY.get(g, "other") for g in allowed} if allowed else \
                 set(FAMILY.values()) - {"vocals", "bass", "drums"}
+            if o.pitch_tracking and name in ("vocals", "bass"):
+                from .backends import pitchtrack
+                t = time.perf_counter()
+                label = f"pitch:{name}"
+                log(f"Tracking the {name} line note by note")
+                tracked = pitchtrack.track(s16, "voice" if name == "vocals" else "electric_bass",
+                                           device=model.device, label=label)
+                result.passes[label] = result.raw_passes[label] = tracked
+                result.seconds[label] = round(time.perf_counter() - t, 1)
+                covers[label] = {name}
 
     if o.mode == "mix":
         chosen = {k: v for k, v in result.passes.items() if k.startswith("mix")}
     elif o.mode == "stems":
-        chosen = {k: v for k, v in result.passes.items() if k.startswith("stem")}
+        chosen = {k: v for k, v in result.passes.items() if k.startswith(("stem", "pitch"))}
     else:
         chosen = dict(result.passes)
     if len(chosen) == 1:

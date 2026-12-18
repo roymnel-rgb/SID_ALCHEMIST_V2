@@ -75,16 +75,56 @@ def variants(record: dict) -> dict[str, list[Note]]:
     return out
 
 
+def crepe_variants(record: dict) -> dict[str, list[Note]]:
+    from sidtranscribe.backends.pitchtrack import simplify
+    p = {k: _notes(v) for k, v in record["passes"].items()}
+    voc, bass = p.get("pitch:vocals", []), p.get("pitch:bass", [])
+    return {"vocals + bass (as tracked)": voc + bass,
+            "vocals + bass (ornaments folded)": simplify([n.shifted(0) for n in voc]) + simplify([n.shifted(0) for n in bass])}
+
+
+def combined_variants(ms: dict, crepe: dict) -> dict[str, list[Note]]:
+    """MuScriptor's best combinations with CREPE's vocal and bass lines swapped in or added."""
+    from sidtranscribe.backends.pitchtrack import simplify
+    base = variants(ms)
+    c = {k: _notes(v) for k, v in crepe["passes"].items()}
+    voc = simplify(c.get("pitch:vocals", []))
+    bass = simplify(c.get("pitch:bass", []))
+    out = {}
+    for name in ("mix", "stems", "fusion, confidence >= 0.50", "fusion, confidence >= 0.34"):
+        if name not in base:
+            continue
+        notes = base[name]
+        keep = [n for n in notes if FAMILY.get(n.instrument) not in ("vocals",)]
+        out[f"{name}, CREPE vocals"] = keep + [n.shifted(0) for n in voc]
+        keep2 = [n for n in keep if FAMILY.get(n.instrument) != "bass"]
+        out[f"{name}, CREPE vocals and bass"] = keep2 + [n.shifted(0) for n in voc] + [n.shifted(0) for n in bass]
+        merged = postprocess.combine({"ms": notes, "crepe": voc + bass},
+                                     covers={"ms": set(FAMILY.values()), "crepe": {"vocals", "bass"}})
+        out[f"{name}, CREPE agreement"] = merged
+    return out
+
+
 def score(results: Path, clips: Path) -> tuple[dict, dict]:
     per: dict[str, list[dict]] = defaultdict(list)
     seconds: dict[str, list[float]] = defaultdict(list)
-    for path in sorted(results.glob("*.json")):
-        record = json.loads(path.read_text())
-        ref = load_reference(clips / f"{record['clip']}.flac")
-        for name, notes in variants(record).items():
-            per[f"{record['method']} | {name}"].append(evaluate(ref, notes, window()))
-        for k, v in record["info"].get("seconds", {}).items():
-            seconds[f"{record['method']} | {k}"].append(v)
+    records = [json.loads(p.read_text()) for p in sorted(results.glob("*__*.json"))]
+    by_clip: dict[str, dict[str, dict]] = defaultdict(dict)
+    for r in records:
+        by_clip[r["clip"]][r["method"]] = r
+    for clip, methods in sorted(by_clip.items()):
+        ref = load_reference(clips / f"{clip}.flac")
+        for method, record in methods.items():
+            vs = crepe_variants(record) if method == "crepe-stems" else variants(record)
+            for name, notes in vs.items():
+                per[f"{method} | {name}"].append(evaluate(ref, notes, window()))
+            for k, v in record["info"].get("seconds", {}).items():
+                seconds[f"{method} | {k}"].append(v)
+        if "crepe-stems" in methods:
+            for method, record in methods.items():
+                if method.startswith("muscriptor"):
+                    for name, notes in combined_variants(record, methods["crepe-stems"]).items():
+                        per[f"{method} | {name}"].append(evaluate(ref, notes, window()))
     return {k: summarize(v) for k, v in per.items()}, {k: float(np.mean(v)) for k, v in seconds.items()}
 
 

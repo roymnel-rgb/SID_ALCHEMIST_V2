@@ -62,6 +62,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--end", type=float, help="last second of the recording to use")
     p.add_argument("--weights", help="local MuScriptor safetensors file instead of the download")
     p.add_argument("--one-vocal-track", action="store_true", help="do not split lead and backing vocals")
+    p.add_argument("--track-lines", action="store_true",
+                   help="also follow the vocal and bass stems note by note with CREPE (needs torchcrepe)")
     p.add_argument("--save-passes", action="store_true",
                    help="also write every pass's raw notes (.passes.json), for comparing methods")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -75,7 +77,7 @@ def main(argv: list[str] | None = None) -> int:
     opts = engine.Options(model=a.model, mode=a.mode, conditioning=not a.no_conditioning,
                           threshold=a.threshold, cleanup=not a.no_cleanup, quantize=a.quantize, grid=a.grid,
                           device=a.device, beam=a.beam, start=a.start, end=a.end, weights=a.weights,
-                          split_vocals=not a.one_vocal_track)
+                          split_vocals=not a.one_vocal_track, pitch_tracking=a.track_lines)
 
     def progress(f):
         print(f"\rProgress: {100 * f:5.1f} %", end="", file=sys.stderr, flush=True)

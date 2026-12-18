@@ -64,7 +64,7 @@ jobs:
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import json, os
           shards = {"muscriptor-large": 20, "muscriptor-medium": 5, "muscriptor-small": 2, "yourmt3": 4,
-                    "basic-pitch": 1}
+                    "basic-pitch": 1, "crepe-stems": 4}
           rows = [{"method": m, "shard": i, "of": shards.get(m, 1)}
                   for m in os.environ["METHODS"].split() for i in range(shards.get(m, 1))]
           print("matrix=" + json.dumps({"include": rows}))
@@ -132,7 +132,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/huggingface/hub
-          key: hf-${{ matrix.method }}-v1
+          key: hf-${{ matrix.method == 'crepe-stems' && 'muscriptor-small' || matrix.method }}-v1
       - name: Install
         env:
           METHOD: ${{ matrix.method }}
@@ -150,7 +150,7 @@ jobs:
               ymt3/amt/logs/2024/mc13_256_g4_all_v7_mt3f_sqr_rms_moe_wf4_n8k2_silu_rope_rp_b36_nops/checkpoints/
           else
             pip install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu
-            pip install -q "muscriptor==0.4.0" demucs librosa mir_eval pretty_midi soundfile scipy
+            pip install -q "muscriptor==0.4.0" demucs torchcrepe librosa mir_eval pretty_midi soundfile scipy
           fi
       - name: Transcribe
         env:
