@@ -1,0 +1,193 @@
+name: Transcription
+# Unit tests on every change to the transcriber. The benchmark runs only when started by hand
+# (Actions > Transcription > Run workflow): it transcribes 30-second clips of 20 RWC-P songs with
+# every method, on GitHub's processors, and writes the scores into the run summary.
+on:
+  push:
+    paths: ["transcriber/**", ".github/workflows/transcription.yml"]
+  workflow_dispatch:
+    inputs:
+      methods:
+        description: Methods to benchmark (space separated)
+        default: "basic-pitch yourmt3 muscriptor-small muscriptor-medium muscriptor-large"
+permissions:
+  contents: read
+env:
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install numpy scipy mido pretty_midi mir_eval soundfile pytest
+      - run: python -m pytest -q transcriber/tests
+
+  data:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: bench-data/clips
+          key: rwcp-clips-${{ hashFiles('transcriber/bench/datasets.py') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        working-directory: transcriber
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+          pip install numpy scipy mido pretty_midi
+          python -m bench.datasets ../bench-data
+          rm -f ../bench-data/RWC-P.zip
+          ls -la ../bench-data/clips | head -50
+
+  plan:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - id: plan
+        env:
+          METHODS: ${{ inputs.methods }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          shards = {"muscriptor-large": 20, "muscriptor-medium": 5, "muscriptor-small": 2, "yourmt3": 4,
+                    "basic-pitch": 1}
+          rows = [{"method": m, "shard": i, "of": shards.get(m, 1)}
+                  for m in os.environ["METHODS"].split() for i in range(shards.get(m, 1))]
+          print("matrix=" + json.dumps({"include": rows}))
+          PY
+
+  models:
+    needs: plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        method: [muscriptor-small, muscriptor-medium, muscriptor-large, yourmt3]
+    steps:
+      - if: contains(inputs.methods, matrix.method)
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface/hub
+          key: hf-${{ matrix.method }}-v1
+      - if: contains(inputs.methods, matrix.method) && steps.cache.outputs.cache-hit != 'true'
+        env:
+          HF_TOKEN: ${{ startsWith(matrix.method, 'muscriptor') && secrets.HF_TOKEN || '' }}
+          METHOD: ${{ matrix.method }}
+        run: |
+          pip install -q "huggingface_hub>=0.30"
+          python3 - <<'PY'
+          import os
+          from huggingface_hub import hf_hub_download
+          m = os.environ["METHOD"]
+          if m.startswith("muscriptor"):
+              if not os.environ.get("HF_TOKEN"):
+                  raise SystemExit("No HF_TOKEN secret: MuScriptor's weights are gated, so this method is skipped.")
+              size = m.split("-")[1]
+              for f in ("config.json", "model.safetensors"):
+                  hf_hub_download(f"MuScriptor/muscriptor-{size}", f)
+              hf_hub_download("MuScriptor/assets", "beat_this-final0.ckpt")
+              for f in ("955717e8.safetensors", "htdemucs.yaml"):
+                  hf_hub_download("adefossez/HTDemucs", f)
+          else:
+              hf_hub_download("mimbres/YourMT3", "amt/logs/2024/mc13_256_g4_all_v7_mt3f_sqr_rms_moe_wf4_n8k2_silu_rope_rp_b36_nops/checkpoints/last.ckpt", repo_type="space")
+          PY
+          du -sh ~/.cache/huggingface/hub
+
+  bench:
+    needs: [data, plan, models]
+    if: always() && needs.data.result == 'success' && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/cache/restore@v4
+        with:
+          path: bench-data/clips
+          key: rwcp-clips-${{ hashFiles('transcriber/bench/datasets.py') }}
+          fail-on-cache-miss: true
+      - if: matrix.method != 'basic-pitch'
+        id: models
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/huggingface/hub
+          key: hf-${{ matrix.method }}-v1
+      - name: Install
+        env:
+          METHOD: ${{ matrix.method }}
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+          if [ "$METHOD" = "basic-pitch" ]; then
+            pip install -q basic-pitch onnxruntime pretty_midi mir_eval
+          elif [ "$METHOD" = "yourmt3" ]; then
+            pip install -q torch==2.5.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+            pip install -q "lightning>=2.2.1" "transformers==4.45.1" "numpy==1.26.4" librosa einops mido \
+              mir_eval deprecated wandb pretty_midi soundfile scipy
+            GIT_LFS_SKIP_SMUDGE=1 git clone -q https://huggingface.co/spaces/mimbres/YourMT3 ymt3
+            mkdir -p ymt3/amt/logs/2024/mc13_256_g4_all_v7_mt3f_sqr_rms_moe_wf4_n8k2_silu_rope_rp_b36_nops/checkpoints
+            cp -L ~/.cache/huggingface/hub/spaces--mimbres--YourMT3/snapshots/*/amt/logs/2024/mc13_256_g4_all_v7_mt3f_sqr_rms_moe_wf4_n8k2_silu_rope_rp_b36_nops/checkpoints/last.ckpt \
+              ymt3/amt/logs/2024/mc13_256_g4_all_v7_mt3f_sqr_rms_moe_wf4_n8k2_silu_rope_rp_b36_nops/checkpoints/
+          else
+            pip install -q torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+            pip install -q "muscriptor==0.4.0" demucs librosa mir_eval pretty_midi soundfile scipy
+          fi
+      - name: Transcribe
+        env:
+          HF_HUB_OFFLINE: "1"
+          METHOD: ${{ matrix.method }}
+          SHARD: ${{ matrix.shard }}
+          OF: ${{ matrix.of }}
+        working-directory: transcriber
+        run: |
+          export YMT3_DIR="$GITHUB_WORKSPACE/ymt3"
+          CLIPS=$(ls ../bench-data/clips/*.flac | awk -v s="$SHARD" -v n="$OF" '(NR-1) % n == s')
+          echo "Clips: $CLIPS"
+          nproc; free -g
+          python -m bench.run "$METHOD" $CLIPS --out "$GITHUB_WORKSPACE/results"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-${{ matrix.method }}-${{ matrix.shard }}
+          path: results/
+          if-no-files-found: ignore
+
+  report:
+    needs: bench
+    if: always() && needs.bench.result != 'skipped'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/cache/restore@v4
+        with:
+          path: bench-data/clips
+          key: rwcp-clips-${{ hashFiles('transcriber/bench/datasets.py') }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: results-*
+          path: results
+          merge-multiple: true
+      - working-directory: transcriber
+        run: |
+          pip install -q numpy scipy mido pretty_midi mir_eval
+          python -m bench.report ../results ../bench-data/clips | tee -a "$GITHUB_STEP_SUMMARY"

@@ -6,3 +6,8 @@ local.properties
 *.keystore
 signing/
 *.deb
+__pycache__/
+*.pyc
+bench-data/
+results/
+transcriber/*.egg-info/
