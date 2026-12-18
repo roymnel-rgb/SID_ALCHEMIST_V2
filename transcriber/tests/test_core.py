@@ -82,7 +82,7 @@ def test_cleanup_merges_fragments_and_drops_overtones():
     notes = [Note(0.0, 0.5, 60, "voice", confidence=1.0), Note(0.51, 1.0, 60, "voice", confidence=1.0),
              Note(0.0, 1.0, 48, "acoustic_piano", confidence=1.0), Note(0.01, 1.0, 60, "acoustic_piano", confidence=0.5),
              Note(2.0, 2.02, 70, "voice", confidence=0.5)]
-    out = postprocess.cleanup(notes)
+    out = postprocess.cleanup(notes, merge=True)
     voice = [n for n in out if n.instrument == "voice"]
     assert len(voice) == 1 and voice[0].end == 1.0              # joined, and the 20 ms note is gone
     assert [n.pitch for n in out if n.instrument == "acoustic_piano"] == [48]

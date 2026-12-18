@@ -124,8 +124,11 @@ def drop_harmonic_duplicates(notes: list[Note], tolerance: float = 0.035) -> lis
     return sort_notes([n for n in notes if id(n) not in dropped])
 
 
-def cleanup(notes: list[Note], harmonics: bool = True) -> list[Note]:
-    notes = merge_fragments(notes)
+def cleanup(notes: list[Note], harmonics: bool = True, merge: bool = False) -> list[Note]:
+    """Merging touching notes is off by default: on RWC-P it joined real repeated notes and cut
+    YourMT3+'s onset F1 from 42.8 to 34.1."""
+    if merge:
+        notes = merge_fragments(notes)
     notes = drop_short(notes)
     if harmonics:
         notes = drop_harmonic_duplicates(notes)
